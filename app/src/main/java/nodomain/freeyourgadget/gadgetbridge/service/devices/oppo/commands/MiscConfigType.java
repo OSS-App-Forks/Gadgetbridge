@@ -23,6 +23,10 @@ public enum MiscConfigType {
     GAME_MODE(0x06),
     MULTIPOINT(0x11),
     FIND_PHONE(0x26),
+    IN_EAR_DETECTION(0x04),
+    AUTO_ANSWER(0x08),
+    SPATIAL_AUDIO(0x1b),
+    DYNAMIC_BASS(0x1d),
     ;
 
     private final int code;

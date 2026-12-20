@@ -110,7 +110,7 @@ public class GBDaoGenerator {
             outputDir.mkdirs();
         }
 
-        final Schema schema = new Schema(159, MAIN_PACKAGE + ".entities");
+        final Schema schema = new Schema(161, MAIN_PACKAGE + ".entities");
 
         final List<Entity> sampleProvidersToGenerate = new LinkedList<>();
         final List<Entity> batterySampleProvidersToGenerate = new LinkedList<>();
@@ -232,6 +232,12 @@ public class GBDaoGenerator {
         sampleProvidersToGenerate.add(addColmiHrvValueSample(schema, user, device));
         addColmiHrvSummarySample(schema, user, device);
         sampleProvidersToGenerate.add(addColmiTemperatureSample(schema, user, device));
+        addLifesenseActivitySample(schema, user, device);
+        sampleProvidersToGenerate.add(addLifesenseHeartRateSample(schema, user, device));
+        sampleProvidersToGenerate.add(addLifesenseHeartRateRestingSample(schema, user, device));
+        sampleProvidersToGenerate.add(addLifesenseSpo2Sample(schema, user, device));
+        sampleProvidersToGenerate.add(addLifesenseSleepSessionSample(schema, user, device));
+        sampleProvidersToGenerate.add(addLifesenseSleepStageSample(schema, user, device));
         addMoyoungActivitySample(schema, user, device);
         sampleProvidersToGenerate.add(addMoyoungHeartRateSample(schema, user, device));
         sampleProvidersToGenerate.add(addMoyoungSpo2Sample(schema, user, device));
@@ -878,6 +884,54 @@ public class GBDaoGenerator {
         sample.addIntProperty("latitude");
         sample.addIntProperty("longitude");
         return sample;
+    }
+
+    private static Entity addLifesenseActivitySample(Schema schema, Entity user, Entity device) {
+        Entity activitySample = addEntity(schema, "LifesenseActivitySample");
+        addCommonActivitySampleProperties("AbstractActivitySample", activitySample, user, device);
+        activitySample.implementsSerializable();
+        activitySample.addIntProperty(SAMPLE_RAW_INTENSITY).notNull().codeBeforeGetterAndSetter(OVERRIDE);
+        activitySample.addIntProperty(SAMPLE_STEPS).notNull().codeBeforeGetterAndSetter(OVERRIDE);
+        activitySample.addIntProperty(SAMPLE_RAW_KIND).notNull().codeBeforeGetterAndSetter(OVERRIDE);
+        addHeartRateProperties(activitySample);
+        return activitySample;
+    }
+
+    private static Entity addLifesenseHeartRateSample(Schema schema, Entity user, Entity device) {
+        Entity heartRateSample = addEntity(schema, "LifesenseHeartRateSample");
+        heartRateSample.implementsSerializable();
+        addCommonTimeSampleProperties("AbstractHeartRateSample", heartRateSample, user, device);
+        heartRateSample.addIntProperty(SAMPLE_HEART_RATE).codeBeforeGetter(OVERRIDE).notNull();
+        return heartRateSample;
+    }
+
+    private static Entity addLifesenseHeartRateRestingSample(Schema schema, Entity user, Entity device) {
+        Entity hrRestingSample = addEntity(schema, "LifesenseHeartRateRestingSample");
+        addCommonTimeSampleProperties("AbstractHeartRateSample", hrRestingSample, user, device);
+        hrRestingSample.addIntProperty(SAMPLE_HEART_RATE).notNull().codeBeforeGetter(OVERRIDE);
+        return hrRestingSample;
+    }
+
+    private static Entity addLifesenseSpo2Sample(Schema schema, Entity user, Entity device) {
+        Entity spo2sample = addEntity(schema, "LifesenseSpo2Sample");
+        addCommonTimeSampleProperties("AbstractSpo2Sample", spo2sample, user, device);
+        spo2sample.addIntProperty(SAMPLE_SPO2).notNull().codeBeforeGetter(OVERRIDE);
+        return spo2sample;
+    }
+
+    private static Entity addLifesenseSleepSessionSample(Schema schema, Entity user, Entity device) {
+        Entity sleepSessionSample = addEntity(schema, "LifesenseSleepSessionSample");
+        addCommonTimeSampleProperties("AbstractTimeSample", sleepSessionSample, user, device);
+        sleepSessionSample.addLongProperty("wakeupTime");
+        return sleepSessionSample;
+    }
+
+    private static Entity addLifesenseSleepStageSample(Schema schema, Entity user, Entity device) {
+        Entity sleepStageSample = addEntity(schema, "LifesenseSleepStageSample");
+        addCommonTimeSampleProperties("AbstractSleepStageSample", sleepStageSample, user, device);
+        sleepStageSample.addIntProperty("duration").notNull().codeBeforeGetter(OVERRIDE);
+        sleepStageSample.addIntProperty("stage").notNull().codeBeforeGetter(OVERRIDE);
+        return sleepStageSample;
     }
 
     private static Entity addColmiActivitySample(Schema schema, Entity user, Entity device) {

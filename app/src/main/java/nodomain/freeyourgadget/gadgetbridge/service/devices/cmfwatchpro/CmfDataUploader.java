@@ -25,10 +25,15 @@ import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Date;
 import java.util.List;
 import java.util.Random;
+import java.util.zip.CRC32;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
@@ -45,6 +50,7 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
     private static final int MAX_WATCHFACES = 6;
 
     private CmfFwHelper fwHelper;
+    private boolean transferStarted;
 
     public CmfDataUploader(final CmfWatchProSupport support) {
         this.mSupport = support;
@@ -108,6 +114,7 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
                     return;
                 }
 
+                transferStarted = true;
                 setDeviceBusy();
                 updateProgress(0, true);
 
@@ -129,7 +136,7 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
                     LOG.warn("We are not sending AGPS - refusing request");
                     return;
                 }
-                handleChunkRequest(CmfCommand.DATA_CHUNK_REQUEST_AGPS, payload);
+                handleChunkRequest(CmfCommand.DATA_CHUNK_WRITE_AGPS, payload);
                 return;
             case DATA_CHUNK_REQUEST_WATCHFACE:
                 if (fwHelper == null || !fwHelper.isWatchface()) {
@@ -152,9 +159,16 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
 
     public void onInstallApp(final Uri uri) {
         if (fwHelper != null) {
-            LOG.warn("Already installing {}", fwHelper.getUri());
-            return;
+            if (transferStarted) {
+                LOG.warn("Already installing {}", fwHelper.getUri());
+                return;
+            }
+            // The watch never replied to the previous init request (eg. it ignores AGPS it did
+            // not ask for), so it is safe to replace it
+            LOG.warn("Previous install of {} never started, replacing it", fwHelper.getUri());
         }
+
+        transferStarted = false;
 
         fwHelper = new CmfFwHelper(uri, mSupport.getContext());
         if (!fwHelper.isValid()) {
@@ -173,6 +187,26 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
             return;
         }
 
+        if (fwHelper.isAgps()) {
+            final byte[] agps = fwHelper.getBytes();
+            cacheAgps(agps);
+            final CRC32 crc = new CRC32();
+            crc.update(agps);
+
+            final ByteBuffer buf = ByteBuffer.allocate(41).order(ByteOrder.BIG_ENDIAN);
+            buf.put((byte) 0x01);
+            buf.putInt(agps.length);
+            buf.order(ByteOrder.LITTLE_ENDIAN).putInt((int) crc.getValue());
+            while (buf.hasRemaining()) {
+                buf.put((byte) 0xff);
+            }
+
+            mSupport.sendData("agps request ack", CmfCommand.DATA_TRANSFER_AGPS_REQUEST_ACK, (byte) 0xa5);
+            mSupport.sendData("transfer agps init request", CmfCommand.DATA_TRANSFER_AGPS_INIT_REQUEST, buf.array());
+
+            return;
+        }
+
         /* FIXME: This is disabled until we figure out how to send the firmware version
         if (fwHelper.isFirmware()) {
             mSupport.sendCommand(
@@ -187,6 +221,44 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
 
         LOG.warn("Unsupported fwHelper for {}", fwHelper.getUri());
         fwHelper = null;
+    }
+
+    /**
+     * The watch asks for AGPS on connect when its data is about a day old, and ignores uploads it
+     * did not ask for - so upload the last installed AGPS file when it does.
+     */
+    public void onAgpsRequested() {
+        final File cached = getAgpsCacheFile();
+        if (!cached.isFile()) {
+            LOG.info("Watch requests AGPS, but no AGPS file was installed yet");
+            return;
+        }
+        if (fwHelper != null && transferStarted) {
+            LOG.warn("Watch requests AGPS, but a transfer is in progress");
+            return;
+        }
+        final CmfFwHelper cachedHelper = new CmfFwHelper(Uri.fromFile(cached), mSupport.getContext());
+        if (cachedHelper.isAgpsExpired()) {
+            LOG.warn("Watch requests AGPS, but the last installed file expired at {}", new Date(cachedHelper.getAgpsValidUntil()));
+            return;
+        }
+
+        LOG.info("Watch requests AGPS, uploading the last installed file");
+        fwHelper = null;
+        onInstallApp(Uri.fromFile(cached));
+    }
+
+    private File getAgpsCacheFile() {
+        return new File(mSupport.getContext().getFilesDir(), "cmf_agps_" + mSupport.getDevice().getAddress().replace(":", "") + ".bin");
+    }
+
+    private void cacheAgps(final byte[] agps) {
+        final File cached = getAgpsCacheFile();
+        try (FileOutputStream out = new FileOutputStream(cached)) {
+            out.write(agps);
+        } catch (final IOException e) {
+            LOG.error("Failed to cache AGPS file", e);
+        }
     }
 
     private void sendWatchfaceSlotRequest() {
@@ -278,23 +350,25 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
     }
 
     private void updateProgress(final TransactionBuilder builder, final int progressPercent, boolean ongoing) {
-        final int uploadMessage;
-        if (fwHelper != null && fwHelper.isWatchface()) {
-            uploadMessage = R.string.uploading_watchface;
-        } else {
-            uploadMessage = R.string.updating_firmware;
-        }
-
         builder.setProgress(
-                uploadMessage,
+                getUploadMessage(),
                 ongoing,
                 progressPercent
         );
     }
 
+    private int getUploadMessage() {
+        if (fwHelper != null && fwHelper.isWatchface()) {
+            return R.string.uploading_watchface;
+        } else if (fwHelper != null && fwHelper.isAgps()) {
+            return R.string.uploading_agps;
+        }
+        return R.string.updating_firmware;
+    }
+
     private void setDeviceBusy() {
         final GBDevice device = mSupport.getDevice();
-        device.setBusyTask(R.string.updating_firmware, mSupport.getContext());
+        device.setBusyTask(getUploadMessage(), mSupport.getContext());
         device.sendDeviceUpdateIntent(mSupport.getContext());
     }
 

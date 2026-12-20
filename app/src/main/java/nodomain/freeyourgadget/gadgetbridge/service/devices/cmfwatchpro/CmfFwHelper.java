@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 
 import nodomain.freeyourgadget.gadgetbridge.util.ArrayUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.FileUtils;
@@ -37,6 +38,7 @@ public class CmfFwHelper {
     private static final Logger LOG = LoggerFactory.getLogger(CmfFwHelper.class);
 
     private static final int HEADER_FOOTER_SIZE = 36;
+    private static final long GPS_EPOCH_MILLIS = 315964800_000L;
 
     private static final byte[] HEADER_FIRMWARE = new byte[]{'A', 'O', 'T', 'A'};
     private static final byte[] HEADER_AGPS = new byte[]{0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x31, 0x30, 0x30, 0x30, 0x30};
@@ -46,6 +48,7 @@ public class CmfFwHelper {
     private boolean typeFirmware;
     private boolean typeWatchface;
     private boolean typeAgps;
+    private long agpsValidUntil; // epoch millis, 0 if unknown
 
     private String name;
     private String version;
@@ -100,6 +103,17 @@ public class CmfFwHelper {
 
     public String getDetails() {
         return name != null ? name : (version != null ? version : "UNKNOWN");
+    }
+
+    /**
+     * @return end of the validity of the AGPS data (epoch millis), or 0 if unknown
+     */
+    public long getAgpsValidUntil() {
+        return agpsValidUntil;
+    }
+
+    public boolean isAgpsExpired() {
+        return agpsValidUntil != 0 && System.currentTimeMillis() > agpsValidUntil;
     }
 
     public byte[] getBytes() {
@@ -248,8 +262,39 @@ public class CmfFwHelper {
             return false;
         }
 
-        // TODO parse? and set something
+        agpsValidUntil = parseAgpsValidUntil(fw);
 
         return true;
+    }
+
+    /**
+     * The AGPS file is made of sections, each with a 16-character header (8 digits section number,
+     * 8 hex digits length). The first section holds MediaTek EPO records of 72 bytes, one per
+     * satellite per 6 hour slot, starting with the slot start in GPS hours (24-bit LE).
+     */
+    static long parseAgpsValidUntil(final byte[] agps) {
+        if (agps.length < 16) {
+            return 0;
+        }
+        final int length;
+        try {
+            length = Integer.parseInt(new String(agps, 8, 8, StandardCharsets.US_ASCII), 16);
+        } catch (final NumberFormatException e) {
+            LOG.warn("Failed to parse AGPS section length", e);
+            return 0;
+        }
+        if (length <= 0 || length % 72 != 0 || 16 + length > agps.length) {
+            LOG.warn("Unexpected AGPS section length {}", length);
+            return 0;
+        }
+
+        int lastSlot = -1;
+        for (int offset = 16; offset < 16 + length; offset += 72) {
+            final int gpsHours = (agps[offset] & 0xff) | (agps[offset + 1] & 0xff) << 8 | (agps[offset + 2] & 0xff) << 16;
+            lastSlot = Math.max(lastSlot, gpsHours);
+        }
+
+        // GPS time starts on 1980-01-06, ignoring the few leap seconds of difference to UTC
+        return GPS_EPOCH_MILLIS + (lastSlot + 6) * 3600_000L;
     }
 }

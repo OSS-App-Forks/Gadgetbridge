@@ -4,6 +4,8 @@ Gadgetbridge is hosted on [codeberg.org](https://codeberg.org/Freeyourgadget/Gad
 Gadgetbridge
 ============
 
+> **Fork notice:** This fork adds/extends device support for the realme Watch S, realme Buds Air 5 Pro, and CMF Watch Pro 2 on the `staging` branch. **Support for devices in this fork was added with LLM assistance.**
+
 Gadgetbridge is an Android application which will allow you to use your
 Bluetooth gadgets (mostly wearables like smart watches, but many more) without the vendor's closed source application
 and without the need to create an account and transmit any of your data to the

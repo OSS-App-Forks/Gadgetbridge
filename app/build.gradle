@@ -154,7 +154,24 @@ android {
         ]
     }
 
+    def localSigningProperties = new Properties()
+    def localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.withInputStream { localSigningProperties.load(it) }
+    }
+    def hasLocalSigning = !project.hasProperty("disableLocalSigning") &&
+        localSigningProperties.getProperty("signing.storeFile") != null &&
+        rootProject.file(localSigningProperties.getProperty("signing.storeFile")).exists()
+
     signingConfigs {
+        if (hasLocalSigning) {
+            local {
+                storeFile rootProject.file(localSigningProperties.getProperty("signing.storeFile"))
+                storePassword localSigningProperties.getProperty("signing.storePassword")
+                keyAlias localSigningProperties.getProperty("signing.keyAlias")
+                keyPassword localSigningProperties.getProperty("signing.keyPassword")
+            }
+        }
         nightly {
             if (System.getProperty("nightly_store_file") != null) {
                 storeFile file(System.getProperty("nightly_store_file"))
@@ -172,8 +189,8 @@ android {
             getIsDefault().set(true)
             // the default build product flavor
             dimension "device_type"
-            //applicationIdSuffix ""
-            //versionNameSuffix ""
+            applicationIdSuffix ".stg"
+            versionNameSuffix "-df"
         }
 
         banglejs {
@@ -210,9 +227,18 @@ android {
         //    proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         //}
 
+        debug {
+            if (hasLocalSigning) {
+                signingConfig = signingConfigs.local
+            }
+        }
+
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            if (hasLocalSigning) {
+                signingConfig = signingConfigs.local
+            }
         }
 
         nightly {
@@ -284,7 +310,7 @@ androidComponents {
             variant.applicationId.map { new ResValue(it, null) }
         )
 
-        if (variant.buildType == "nightly" || variant.buildType == "nopebble") {
+        if (variant.buildType == "nightly" || variant.buildType == "nopebble" || variant.flavorName == "mainline") {
             variant.outputs.each { output ->
                 // nightly/nopebble builds get a monotonically increasing versionCode
                 // based on the commit count, instead of the static defaultConfig one.

@@ -296,8 +296,13 @@ public abstract class AbstractSampleProvider<T extends AbstractActivitySample> i
         final int firstDistance = firstSample.getDistanceCm();
         final int firstActiveCalories = firstSample.getActiveCalories();
 
-        // Fix over-counting at the turn of day
-        final T lastSample = getLastSampleWithStepsBefore(firstTimestamp, stepsSampleProperty);
+        // Fix over-counting at the turn of day. Look for the sample stored strictly before the first
+        // one: the samples may have been shifted by previousSampleTimestampOffsetSeconds, and without
+        // a shift an inclusive lookup returns the first sample itself, which zeroes it.
+        final T lastSample = getLastSampleWithStepsBefore(
+                firstTimestamp - previousSampleTimestampOffsetSeconds - 1,
+                stepsSampleProperty
+        );
         if (lastSample != null) {
             final int previousTimestamp = lastSample.getTimestamp() + previousSampleTimestampOffsetSeconds;
             firstSample.setSteps(convertFirstCumulativeValue(

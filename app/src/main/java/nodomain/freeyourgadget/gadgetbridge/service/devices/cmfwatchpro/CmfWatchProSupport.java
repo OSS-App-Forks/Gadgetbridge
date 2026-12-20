@@ -237,6 +237,8 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
         final byte[] secretKey = getSecretKey(getDevice());
 
         if (secretKey != null) {
+            characteristicCommandRead.setAuthKey(secretKey);
+            characteristicDataRead.setAuthKey(secretKey);
             characteristicCommandRead.setSessionKey(secretKey);
             characteristicCommandWrite.setSessionKey(secretKey);
             characteristicDataRead.setSessionKey(secretKey);
@@ -355,6 +357,8 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
 
                     evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences("authkey", GB.hexdump(secretKey)));
 
+                    characteristicCommandRead.setAuthKey(secretKey);
+                    characteristicDataRead.setAuthKey(secretKey);
                     characteristicCommandRead.setSessionKey(secretKey);
                     characteristicCommandWrite.setSessionKey(secretKey);
                     characteristicDataRead.setSessionKey(secretKey);
@@ -472,6 +476,11 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
                 if (payload.length != 1 || payload[0] != 0x00) {
                     LOG.warn("Unexpected quick replies response {}", GB.hexdump(payload));
                 }
+                return;
+            case DATA_TRANSFER_AGPS_REQUEST:
+                // Sent on connect when the AGPS data on the watch is about a day old. It only
+                // accepts an AGPS upload after asking for it.
+                dataUploader.onAgpsRequested();
                 return;
             case WATCHFACE_LIST_RESPONSE:
                 // 00 = set ok, otherwise the list (also pushed by the watch on changes):

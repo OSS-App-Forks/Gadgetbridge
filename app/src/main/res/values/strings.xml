@@ -3866,6 +3866,23 @@
     <string name="devicetype_realme_buds_t300" translatable="false">Realme Buds T300</string>
     <string name="devicetype_realme_buds_air_5_pro" translatable="false">Realme Buds Air 5 Pro</string>
     <string name="devicetype_realme_buds_air_6_pro" translatable="false">Realme Buds Air 6 Pro</string>
+    <string name="oppo_equalizer_original">Original sound</string>
+    <string name="oppo_equalizer_deep_bass">Deep Bass</string>
+    <string name="oppo_equalizer_serenade">Serenade</string>
+    <string name="oppo_custom_equalizer">Custom equalizer</string>
+    <string name="oppo_auto_answer">Auto-answer</string>
+    <string name="oppo_auto_answer_summary">Answer calls when you take an earbud out of the case and wear it</string>
+    <string name="oppo_dynamic_bass">Dynamic bass</string>
+    <string name="oppo_volume_enhancer">Volume enhancer</string>
+    <string name="oppo_volume_enhancer_summary">Further increase the volume of your audio</string>
+    <string name="oppo_spatial_audio_summary">Immersive surround sound in apps that support it</string>
+    <string name="oppo_ldac_reconnect_warning">The earbuds will disconnect and reconnect to apply this change.</string>
+    <string name="oppo_equalizer_band_100">100 Hz</string>
+    <string name="oppo_equalizer_band_170">170 Hz</string>
+    <string name="oppo_equalizer_band_400">400 Hz</string>
+    <string name="oppo_equalizer_band_4300">4.3 kHz</string>
+    <string name="oppo_equalizer_band_9500">9.5 kHz</string>
+    <string name="oppo_equalizer_band_12000">12 kHz</string>
     <string name="devicetype_galaxybuds" translatable="false">Galaxy Buds</string>
     <string name="devicetype_galaxybuds_live" translatable="false">Galaxy Buds Live</string>
     <string name="devicetype_galaxybuds_pro" translatable="false">Galaxy Buds Pro</string>

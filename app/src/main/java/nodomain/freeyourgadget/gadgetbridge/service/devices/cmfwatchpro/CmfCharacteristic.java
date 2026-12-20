@@ -278,6 +278,11 @@ public class CmfCharacteristic {
         );
 
         if (cmd == null) {
+            if (cmd2 == 0x0003 && payloadLength == 0) {
+                // Generic ack for a cmd1/0001 set command
+                LOG.debug("Got ack for cmd1={}", String.format("0x%04x", cmd1));
+                return;
+            }
             // Just ignore unknown commands
             LOG.warn("Unknown command cmd1={} cmd2={}", String.format("0x%04x", cmd1), String.format("0x%04x", cmd2));
             return;

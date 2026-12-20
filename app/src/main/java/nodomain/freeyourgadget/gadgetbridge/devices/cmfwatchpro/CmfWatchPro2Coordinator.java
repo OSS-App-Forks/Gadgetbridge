@@ -46,4 +46,9 @@ public class CmfWatchPro2Coordinator extends CmfWatchProCoordinator {
     public boolean supportsSunriseSunset() {
         return true;
     }
+
+    @Override
+    public boolean supportsExtendedGoals() {
+        return true;
+    }
 }

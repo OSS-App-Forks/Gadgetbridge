@@ -41,6 +41,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.ActivityUser;
 import nodomain.freeyourgadget.gadgetbridge.model.DistanceUnit;
 import nodomain.freeyourgadget.gadgetbridge.model.TemperatureUnit;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
+import nodomain.freeyourgadget.gadgetbridge.util.GB;
 import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
 
 public class CmfPreferences {
@@ -67,7 +68,15 @@ public class CmfPreferences {
             case ActivityUser.PREF_USER_STEPS_GOAL:
             case ActivityUser.PREF_USER_DISTANCE_METERS:
             case ActivityUser.PREF_USER_CALORIES_BURNT:
+            case ActivityUser.PREF_USER_ACTIVETIME_MINUTES:
+            case ActivityUser.PREF_USER_GOAL_STANDING_TIME_HOURS:
                 setGoals(builder);
+                break;
+            case ActivityUser.PREF_USER_HEIGHT_CM:
+            case ActivityUser.PREF_USER_WEIGHT_KG:
+            case ActivityUser.PREF_USER_DATE_OF_BIRTH:
+            case ActivityUser.PREF_USER_GENDER:
+                setUserInfo(builder);
                 break;
             case SettingsActivity.PREF_UNIT_DISTANCE:
             case SettingsActivity.PREF_UNIT_TEMPERATURE:
@@ -102,6 +111,7 @@ public class CmfPreferences {
             case DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_START:
             case DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_END:
                 setStandingReminder(builder);
+                break;
             case DeviceSettingsPreferenceConst.PREF_HYDRATION_SWITCH:
             case DeviceSettingsPreferenceConst.PREF_HYDRATION_PERIOD:
             case DeviceSettingsPreferenceConst.PREF_HYDRATION_DND:
@@ -149,17 +159,51 @@ public class CmfPreferences {
                 activityUser.getCaloriesBurntGoal()
         );
 
-        final ByteBuffer buf = ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN);
-
-        buf.put((byte) 0); // ?
-        buf.put((byte) 0); // ?
-        buf.putShort((short) activityUser.getStepsGoal());
-        buf.put((byte) 0); // ?
-        buf.put((byte) 0); // ?
-        buf.putShort((short) activityUser.getDistanceGoalMeters());
-        buf.putShort((short) activityUser.getCaloriesBurntGoal());
+        final ByteBuffer buf;
+        if (mSupport.getCoordinator().supportsExtendedGoals()) {
+            buf = ByteBuffer.allocate(27).order(ByteOrder.BIG_ENDIAN);
+            buf.putInt(activityUser.getStepsGoal());
+            buf.putInt(activityUser.getDistanceGoalMeters());
+            buf.putInt(activityUser.getCaloriesBurntGoal());
+            buf.putInt(720); // ? not exposed in the official app, always 720
+            buf.putInt(activityUser.getActiveTimeGoalMinutes());
+            buf.put((byte) activityUser.getStandingTimeGoalHours());
+            for (int i = 0; i < 6; i++) {
+                buf.put((byte) 0x01); // ? always 1 in the official app
+            }
+        } else {
+            buf = ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN);
+            buf.put((byte) 0); // ?
+            buf.put((byte) 0); // ?
+            buf.putShort((short) activityUser.getStepsGoal());
+            buf.put((byte) 0); // ?
+            buf.put((byte) 0); // ?
+            buf.putShort((short) activityUser.getDistanceGoalMeters());
+            buf.putShort((short) activityUser.getCaloriesBurntGoal());
+        }
 
         mSupport.sendCommand(builder, CmfCommand.GOALS_SET, buf.array());
+    }
+
+    protected void setUserInfo(final TransactionBuilder builder) {
+        final ActivityUser activityUser = new ActivityUser();
+
+        LOG.debug(
+                "Setting user info, height={}, weight={}, age={}, gender={}",
+                activityUser.getHeightCm(),
+                activityUser.getWeightKg(),
+                activityUser.getAge(),
+                activityUser.getGender()
+        );
+
+        final byte[] cmd = new byte[]{
+                (byte) activityUser.getHeightCm(),
+                (byte) activityUser.getWeightKg(),
+                (byte) activityUser.getAge(),
+                (byte) (activityUser.getGender() == ActivityUser.GENDER_MALE ? 0x01 : 0x00)
+        };
+
+        mSupport.sendCommand(builder, CmfCommand.USER_INFO, cmd);
     }
 
     protected void setMeasurementSystem(final TransactionBuilder builder) {
@@ -252,7 +296,7 @@ public class CmfPreferences {
             buf.put((byte) (hrAlertHigh != 0 ? hrAlertHigh : 255));
             buf.put((byte) (hrAlertActiveHigh != 0 ? hrAlertActiveHigh : 255));
             buf.put((byte) spo2alert);
-            buf.put((byte) 0x00); // ?
+            buf.put((byte) 0xff); // ? always 0xff in the official app
             buf.put((byte) 0x00); // ?
             buf.put((byte) 0x00); // ?
             buf.put((byte) 0x00); // ?
@@ -316,7 +360,7 @@ public class CmfPreferences {
     protected void setHydrationReminder(final TransactionBuilder builder) {
         final Prefs prefs = mSupport.getDevicePrefs();
         final boolean enabled = prefs.getBoolean(DeviceSettingsPreferenceConst.PREF_HYDRATION_SWITCH, false);
-        final int threshold = prefs.getInt(DeviceSettingsPreferenceConst.PREF_HYDRATION_PERIOD, 60);
+        int threshold = prefs.getInt(DeviceSettingsPreferenceConst.PREF_HYDRATION_PERIOD, 60);
         final boolean dnd = prefs.getBoolean(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND, false);
         final Date dndStart = prefs.getTimePreference(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_START, "12:00");
         final Date dndEnd = prefs.getTimePreference(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_END, "14:00");
@@ -326,6 +370,11 @@ public class CmfPreferences {
         if (threshold < 0 || threshold > 180) {
             LOG.error("Invalid hydration threshold: {}", threshold);
             return;
+        }
+        if (threshold < 30) {
+            // The official app allows 30 min to 3 h, the watch does not remind with shorter intervals
+            LOG.warn("Hydration threshold {} too short, using 30 min", threshold);
+            threshold = 30;
         }
 
         final ByteBuffer buf = ByteBuffer.allocate(11).order(ByteOrder.BIG_ENDIAN);
@@ -377,7 +426,18 @@ public class CmfPreferences {
     }
 
     protected boolean onCommand(final CmfCommand cmd, final byte[] payload) {
-        // TODO handle preference replies from watch
+        switch (cmd) {
+            case HEART_MONITORING_ALERTS_RESPONSE:
+            case UNIT_LENGTH_RESPONSE:
+            case UNIT_TEMPERATURE_RESPONSE:
+                // 00 = set ok
+                if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected {} {}", cmd, GB.hexdump(payload));
+                }
+                return true;
+        }
+
+        // TODO handle other preference replies from watch
         return false;
     }
 

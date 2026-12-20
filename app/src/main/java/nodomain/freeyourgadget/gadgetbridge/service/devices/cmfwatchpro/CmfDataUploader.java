@@ -17,6 +17,9 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.cmfwatchpro;
 
 import android.net.Uri;
+import android.widget.Toast;
+
+import androidx.annotation.Nullable;
 
 import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
@@ -24,16 +27,22 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.List;
 import java.util.Random;
 
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
+import nodomain.freeyourgadget.gadgetbridge.util.GB;
 
 public class CmfDataUploader implements CmfCharacteristic.Handler {
     private static final Logger LOG = LoggerFactory.getLogger(CmfDataUploader.class);
 
     private final CmfWatchProSupport mSupport;
+
+    // The official app refuses to add more than 6 watchfaces
+    private static final int MAX_WATCHFACES = 6;
 
     private CmfFwHelper fwHelper;
 
@@ -48,6 +57,11 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
                 if (payload[0] != 0x01) {
                     LOG.warn("Got unexpected transfer init 1 reply {}", payload[0]);
                     fwHelper = null;
+                    return;
+                }
+
+                if (mSupport.getCoordinator().supportsWatchfaceSlots()) {
+                    sendWatchfaceSlotRequest();
                     return;
                 }
 
@@ -85,6 +99,7 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
                 return;
             }
             case DATA_TRANSFER_AGPS_INIT_REPLY:
+            case DATA_TRANSFER_WATCHFACE_INIT_SLOT_REPLY:
             case DATA_TRANSFER_FIRMWARE_INIT_2_REPLY:
             case DATA_TRANSFER_WATCHFACE_INIT_2_REPLY:
                 if (payload[0] != 0x01) {
@@ -98,7 +113,8 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
 
                 return;
             case DATA_TRANSFER_WATCHFACE_FINISH_ACK_1:
-                handleAck1(CmfCommand.DATA_TRANSFER_WATCHFACE_FINISH_ACK_2, payload);
+                // The official app does not send the second ack for slot uploads
+                handleAck1(mSupport.getCoordinator().supportsWatchfaceSlots() ? null : CmfCommand.DATA_TRANSFER_WATCHFACE_FINISH_ACK_2, payload);
                 return;
             case DATA_TRANSFER_FIRMWARE_FINISH_ACK_1:
                 // TODO: Confirm if this is being sent in the right characteristic, although it looks
@@ -173,6 +189,47 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
         fwHelper = null;
     }
 
+    private void sendWatchfaceSlotRequest() {
+        final List<Integer> watchfaceIds = mSupport.getWatchfaceIds();
+        if (watchfaceIds == null) {
+            LOG.warn("Watchface list not known yet, aborting upload");
+            GB.toast(mSupport.getContext(), mSupport.getContext().getString(R.string.cmf_watchface_list_unknown), Toast.LENGTH_LONG, GB.WARN);
+            fwHelper = null;
+            return;
+        }
+        if (watchfaceIds.size() >= MAX_WATCHFACES) {
+            // Replacing one would need the user to pick it - the watch allows deleting them
+            LOG.warn("No free watchface slot: {}", watchfaceIds);
+            GB.toast(mSupport.getContext(), mSupport.getContext().getString(R.string.cmf_watchface_no_free_slot), Toast.LENGTH_LONG, GB.WARN);
+            fwHelper = null;
+            return;
+        }
+
+        int newId = 0;
+        for (final int id : watchfaceIds) {
+            newId = Math.max(newId, id + 1);
+        }
+
+        LOG.debug("Uploading watchface into a new slot with id {}", newId);
+
+        // The watch only reports ids, remember the name for the app manager
+        GBApplication.getDeviceSpecificSharedPrefs(mSupport.getDevice().getAddress()).edit()
+                .putString(CmfWatchProSupport.PREF_WATCHFACE_NAME_PREFIX + newId, fwHelper.getName())
+                .apply();
+
+        final ByteBuffer buf = ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN);
+        buf.put((byte) 0x02); // add (03 = replace)
+        buf.putInt(0); // replaced id
+        buf.putInt(newId);
+        buf.putInt(fwHelper.getBytes().length);
+
+        mSupport.sendData(
+                "transfer watchface slot init request",
+                CmfCommand.DATA_TRANSFER_WATCHFACE_INIT_SLOT_REQUEST,
+                buf.array()
+        );
+    }
+
     private void handleChunkRequest(final CmfCommand commandReply, final byte[] payload) {
         final ByteBuffer buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
         final int offset = buf.getInt();
@@ -198,7 +255,7 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
         }
     }
 
-    private void handleAck1(final CmfCommand commandReply, final byte[] payload) {
+    private void handleAck1(@Nullable final CmfCommand commandReply, final byte[] payload) {
         if (payload[0] != 0x01) {
             LOG.warn("Got unexpected transfer finish reply {}", payload[0]);
             fwHelper = null;
@@ -208,7 +265,10 @@ public class CmfDataUploader implements CmfCharacteristic.Handler {
 
         unsetDeviceBusy();
         updateProgress(100, false);
-        mSupport.sendData("transfer finish", commandReply, (byte) 0xa5);
+        if (commandReply != null) {
+            mSupport.sendData("transfer finish", commandReply, (byte) 0xa5);
+        }
+        fwHelper = null;
 }
 
     private void updateProgress(final int progressPercent, boolean ongoing) {

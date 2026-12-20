@@ -229,7 +229,8 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean supportsAppsManagement(@NonNull final GBDevice device) {
-        return false; // TODO for watchface management
+        // Watchfaces only
+        return supportsWatchfaceSlots();
     }
 
     @Override
@@ -239,7 +240,7 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean supportsInstalledAppManagement(@NonNull final GBDevice device) {
-        return false;
+        return supportsAppsManagement(device);
     }
 
     @Override
@@ -254,7 +255,7 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean supportsAppListFetching(@NonNull final GBDevice device) {
-        return false; // TODO it does not, but we can fake it for watchfaces
+        return supportsAppsManagement(device);
     }
 
     @Override
@@ -334,11 +335,13 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
         final List<Integer> display = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.DISPLAY);
         display.add(R.xml.devicesettings_cmf_activity_types);
         display.add(R.xml.devicesettings_liftwrist_display_noshed);
+        display.add(R.xml.devicesettings_donotdisturb_on_off_follow);
 
         final List<Integer> health = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.HEALTH);
         health.add(R.xml.devicesettings_heartrate_sleep_alert_activity_stress_spo2);
         health.add(R.xml.devicesettings_inactivity_dnd);
         health.add(R.xml.devicesettings_hydration_reminder_dnd);
+        health.add(R.xml.devicesettings_workout_detection);
 
         final List<Integer> notifications = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.CALLS_AND_NOTIFICATIONS);
         notifications.add(R.xml.devicesettings_send_app_notifications);
@@ -400,6 +403,14 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
      * instead of the 10-byte payload of the original Watch Pro.
      */
     public boolean supportsExtendedGoals() {
+        return false;
+    }
+
+    /**
+     * Whether watchfaces are uploaded into a numbered slot (9075), like the Nothing X app does,
+     * instead of the original Watch Pro's init request (9063).
+     */
+    public boolean supportsWatchfaceSlots() {
         return false;
     }
 

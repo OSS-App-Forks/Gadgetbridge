@@ -196,6 +196,28 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     @Override
+    public int getCannedRepliesSlotCount(@NonNull final GBDevice device) {
+        // The official app ships 7 by default
+        return 7;
+    }
+
+    @Override
+    public int getWorldClocksSlotCount() {
+        return 20;
+    }
+
+    @Override
+    public int getReminderSlotCount(final GBDevice device) {
+        return 10;
+    }
+
+    @Override
+    public int getMaximumReminderMessageLength() {
+        // As limited by the official app
+        return 50;
+    }
+
+    @Override
     public boolean supportsAlarmTitle(@NonNull final GBDevice device) {
         return true;
     }
@@ -307,6 +329,7 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
         final List<Integer> dateTime = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.DATE_TIME);
         dateTime.add(R.xml.devicesettings_timeformat);
+        dateTime.add(R.xml.devicesettings_world_clocks);
 
         final List<Integer> display = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.DISPLAY);
         display.add(R.xml.devicesettings_cmf_activity_types);
@@ -320,6 +343,7 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
         final List<Integer> notifications = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.CALLS_AND_NOTIFICATIONS);
         notifications.add(R.xml.devicesettings_send_app_notifications);
         notifications.add(R.xml.devicesettings_bluetooth_calls);
+        notifications.add(R.xml.devicesettings_canned_reply_16);
         notifications.add(R.xml.devicesettings_transliteration);
 
         if (getContactsSlotCount(device) > 0) {

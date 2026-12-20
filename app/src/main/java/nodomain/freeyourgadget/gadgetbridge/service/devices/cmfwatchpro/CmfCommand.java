@@ -119,6 +119,8 @@ public enum CmfCommand {
     WATER_REMINDER_SET(0x0061, 0x0001),
     WEATHER_SET_1(0xffff, 0x906b),
     WEATHER_SET_2(0x0066, 0x0001),
+    WIDGETS_REQUEST(0xffff, 0x906d),
+    WIDGETS_RESPONSE(0xffff, 0xa06d),
     WORKOUT_DETECTION_REQUEST(0xffff, 0x907a),
     WORKOUT_DETECTION_RESPONSE(0xffff, 0xa07a),
     WORKOUT_GPS(0xffff, 0xa05a),

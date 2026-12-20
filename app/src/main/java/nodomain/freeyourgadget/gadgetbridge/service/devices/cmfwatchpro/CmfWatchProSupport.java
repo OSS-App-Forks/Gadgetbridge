@@ -68,6 +68,7 @@ import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventUpdateDevi
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventUpdatePreferences;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventVersionInfo;
 import nodomain.freeyourgadget.gadgetbridge.devices.cmfwatchpro.CmfWatchProCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.cmfwatchpro.CmfWidgetManager;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceApp;
 import nodomain.freeyourgadget.gadgetbridge.model.Alarm;
@@ -432,6 +433,7 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
                 preferences.requestSettings(phase2builder);
                 if (getCoordinator().supportsWatchfaceSlots()) {
                     sendCommand(phase2builder, CmfCommand.WATCHFACE_LIST_REQUEST, (byte) 0x00);
+                    sendCommand(phase2builder, CmfCommand.WIDGETS_REQUEST, (byte) 0x00);
                 }
                 preferences.setMeasurementSystem(phase2builder);
                 preferences.setLanguage(phase2builder);
@@ -481,6 +483,16 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
                 // Sent on connect when the AGPS data on the watch is about a day old. It only
                 // accepts an AGPS upload after asking for it.
                 dataUploader.onAgpsRequested();
+                return;
+            case WIDGETS_RESPONSE:
+                // 00 = set ok, otherwise 01, flag, page count, pages
+                if (payload.length >= 3 && payload[0] == 0x01) {
+                    final String pages = GB.hexdump(ArrayUtils.subarray(payload, 2, payload.length));
+                    LOG.debug("Got widget pages {}", pages);
+                    evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences(CmfWidgetManager.PREF_WIDGET_PAGES, pages));
+                } else if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected widgets response {}", GB.hexdump(payload));
+                }
                 return;
             case WATCHFACE_LIST_RESPONSE:
                 // 00 = set ok, otherwise the list (also pushed by the watch on changes):

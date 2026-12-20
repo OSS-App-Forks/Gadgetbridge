@@ -39,6 +39,7 @@ import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpec
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsCustomizer;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsScreen;
 import nodomain.freeyourgadget.gadgetbridge.capabilities.HeartRateCapability;
+import nodomain.freeyourgadget.gadgetbridge.capabilities.widgets.WidgetManager;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLEDeviceCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfHeartRateRestingSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfSpo2SampleProvider;
@@ -118,7 +119,9 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean requiresAuthKey() {
-        return true;
+        // Without a key, a freshly reset watch negotiates one on first connect (AT GETSECRET).
+        // A known key can still be entered in the device's authentication settings.
+        return false;
     }
 
     @Override
@@ -199,6 +202,16 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     public int getCannedRepliesSlotCount(@NonNull final GBDevice device) {
         // The official app ships 7 by default
         return 7;
+    }
+
+    @Override
+    public boolean supportsWidgets(@NonNull final GBDevice device) {
+        return supportsWatchfaceSlots();
+    }
+
+    @Override
+    public WidgetManager getWidgetManager(@NonNull final GBDevice device) {
+        return new CmfWidgetManager(device);
     }
 
     @Override
@@ -336,6 +349,9 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
         display.add(R.xml.devicesettings_cmf_activity_types);
         display.add(R.xml.devicesettings_liftwrist_display_noshed);
         display.add(R.xml.devicesettings_donotdisturb_on_off_follow);
+        if (supportsWidgets(device)) {
+            display.add(R.xml.devicesettings_widgets);
+        }
 
         final List<Integer> health = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.HEALTH);
         health.add(R.xml.devicesettings_heartrate_sleep_alert_activity_stress_spo2);

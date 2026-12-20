@@ -1,0 +1,18 @@
+Categories:
+  - Connectivity
+  - Sports & Health
+License: AGPL-3.0-or-later
+SourceCode: https://github.com/OSS-App-Forks/Gadgetbridge
+AutoName: Gadgetbridge-stg
+Name: Gadgetbridge-stg
+Summary: Use your smart watch and other Bluetooth devices while keeping your data private
+Description: |
+  Personal fork of Gadgetbridge packaged as Gadgetbridge-stg so it can be
+  installed alongside the official app.
+
+  Adds or extends support for:
+  - realme Watch S
+  - realme Buds Air 5 Pro
+  - CMF Watch Pro 2
+
+  Support for devices in this fork was added with LLM assistance.

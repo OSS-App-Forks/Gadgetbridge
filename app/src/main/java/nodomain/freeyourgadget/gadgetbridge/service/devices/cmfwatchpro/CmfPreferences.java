@@ -19,6 +19,7 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.cmfwatchpro;
 import android.content.Context;
 import android.media.AudioManager;
 
+import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,6 +39,7 @@ import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.activities.SettingsActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventUpdatePreferences;
+import nodomain.freeyourgadget.gadgetbridge.devices.cmfwatchpro.CmfWidgetManager;
 import nodomain.freeyourgadget.gadgetbridge.devices.huami.HuamiConst;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivityUser;
 import nodomain.freeyourgadget.gadgetbridge.model.DistanceUnit;
@@ -136,6 +138,9 @@ public class CmfPreferences {
                 break;
             case DeviceSettingsPreferenceConst.PREF_WORKOUT_DETECTION_ALERT:
                 setWorkoutDetection(builder);
+                break;
+            case DeviceSettingsPreferenceConst.PREF_WIDGETS:
+                setWidgets(builder);
                 break;
             default:
                 LOG.warn("Unknown config changed: {}", config);
@@ -444,6 +449,19 @@ public class CmfPreferences {
         LOG.debug("Set workout detection = {}", enabled);
 
         mSupport.sendCommand(builder, CmfCommand.WORKOUT_DETECTION_REQUEST, new byte[]{0x01, (byte) (enabled ? 0x01 : 0x00)});
+    }
+
+    protected void setWidgets(final TransactionBuilder builder) {
+        final String pages = mSupport.getDevicePrefs().getString(CmfWidgetManager.PREF_WIDGET_PAGES, "");
+        if (pages.isEmpty()) {
+            LOG.warn("No widget pages to send");
+            return;
+        }
+
+        LOG.debug("Set widget pages {}", pages);
+
+        // 01 = set, 01 = ?, then the pages as reported by the watch
+        mSupport.sendCommand(builder, CmfCommand.WIDGETS_REQUEST, ArrayUtils.addAll(new byte[]{0x01, 0x01}, GB.hexStringToByteArray(pages)));
     }
 
     protected void setActivityTypes(final TransactionBuilder builder) {

@@ -4974,6 +4974,9 @@
     <string name="widget_layout_top_2_bot_2">2 top, 2 bottom</string>
     <string name="widget_layout_single">1 widget</string>
     <string name="widget_layout_two">2 widgets</string>
+    <string name="widget_layout_two_wide">2 wide</string>
+    <string name="widget_layout_top_2_bot_wide">2 top, 1 wide bottom</string>
+    <string name="widget_empty">Empty</string>
     <string name="widget_layout_top_wide_bot_large">Wide above, large below</string>
     <string name="widget_layout_top_large_bot_wide">Large above, wide below</string>
     <string name="widget_layout">Widget layout</string>

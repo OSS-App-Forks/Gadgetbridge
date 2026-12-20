@@ -159,7 +159,8 @@ android {
     if (localPropertiesFile.exists()) {
         localPropertiesFile.withInputStream { localSigningProperties.load(it) }
     }
-    def hasLocalSigning = localSigningProperties.getProperty("signing.storeFile") != null &&
+    def hasLocalSigning = !project.hasProperty("disableLocalSigning") &&
+        localSigningProperties.getProperty("signing.storeFile") != null &&
         rootProject.file(localSigningProperties.getProperty("signing.storeFile")).exists()
 
     signingConfigs {

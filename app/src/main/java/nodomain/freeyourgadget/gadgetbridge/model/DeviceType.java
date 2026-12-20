@@ -538,6 +538,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.qhybrid.QHybridCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.qnscale.QnScaleCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.realme.RealmeBudsAir5ProCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.realme.RealmeBudsAir6ProCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.lifesense.RealmeWatchSCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.realme.RealmeBudsT100Coordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.realme.RealmeBudsT110Coordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.realme.RealmeBudsT200Coordinator;
@@ -1253,6 +1254,7 @@ public enum DeviceType {
     REALME_BUDS_T300(RealmeBudsT300Coordinator::new),
     REALME_BUDS_AIR_5_PRO(RealmeBudsAir5ProCoordinator::new),
     REALME_BUDS_AIR_6_PRO(RealmeBudsAir6ProCoordinator::new),
+    REALME_WATCH_S(RealmeWatchSCoordinator::new),
     SOFLOW_SO6(SoFlowCoordinator::new),
     XIAOMI_SCOOTER_5_MAX(XiaomiScooter5MaxCoordinator::new),
     NINEBOT_KICKSCOOTER(NinebotScooterCoordinator::new),

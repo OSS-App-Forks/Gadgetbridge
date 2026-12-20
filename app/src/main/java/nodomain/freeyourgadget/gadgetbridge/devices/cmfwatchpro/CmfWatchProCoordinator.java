@@ -39,7 +39,9 @@ import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpec
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsCustomizer;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsScreen;
 import nodomain.freeyourgadget.gadgetbridge.capabilities.HeartRateCapability;
+import nodomain.freeyourgadget.gadgetbridge.capabilities.widgets.WidgetManager;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLEDeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.CmfHeartRateRestingSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfSpo2SampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfStressSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.InstallHandler;
@@ -55,6 +57,7 @@ import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivitySample;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivitySummaryParser;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivityTrackProvider;
+import nodomain.freeyourgadget.gadgetbridge.model.HeartRateSample;
 import nodomain.freeyourgadget.gadgetbridge.model.Spo2Sample;
 import nodomain.freeyourgadget.gadgetbridge.model.StressSample;
 import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport;
@@ -116,7 +119,9 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean requiresAuthKey() {
-        return true;
+        // Without a key, a freshly reset watch negotiates one on first connect (AT GETSECRET).
+        // A known key can still be entered in the device's authentication settings.
+        return false;
     }
 
     @Override
@@ -162,6 +167,11 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     @Override
+    public TimeSampleProvider<? extends HeartRateSample> getHeartRateRestingSampleProvider(final GBDevice device, final DaoSession session) {
+        return new CmfHeartRateRestingSampleProvider(device, session);
+    }
+
+    @Override
     public TimeSampleProvider<? extends Spo2Sample> getSpo2SampleProvider(final GBDevice device, final DaoSession session) {
         return new CmfSpo2SampleProvider(device, session);
     }
@@ -189,6 +199,38 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     @Override
+    public int getCannedRepliesSlotCount(@NonNull final GBDevice device) {
+        // The official app ships 7 by default
+        return 7;
+    }
+
+    @Override
+    public boolean supportsWidgets(@NonNull final GBDevice device) {
+        return supportsWatchfaceSlots();
+    }
+
+    @Override
+    public WidgetManager getWidgetManager(@NonNull final GBDevice device) {
+        return new CmfWidgetManager(device);
+    }
+
+    @Override
+    public int getWorldClocksSlotCount() {
+        return 20;
+    }
+
+    @Override
+    public int getReminderSlotCount(final GBDevice device) {
+        return 10;
+    }
+
+    @Override
+    public int getMaximumReminderMessageLength() {
+        // As limited by the official app
+        return 50;
+    }
+
+    @Override
     public boolean supportsAlarmTitle(@NonNull final GBDevice device) {
         return true;
     }
@@ -200,7 +242,8 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean supportsAppsManagement(@NonNull final GBDevice device) {
-        return false; // TODO for watchface management
+        // Watchfaces only
+        return supportsWatchfaceSlots();
     }
 
     @Override
@@ -210,7 +253,7 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean supportsInstalledAppManagement(@NonNull final GBDevice device) {
-        return false;
+        return supportsAppsManagement(device);
     }
 
     @Override
@@ -225,7 +268,7 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean supportsAppListFetching(@NonNull final GBDevice device) {
-        return false; // TODO it does not, but we can fake it for watchfaces
+        return supportsAppsManagement(device);
     }
 
     @Override
@@ -269,6 +312,11 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     @Override
+    public boolean supportsHeartRateRestingMeasurement(@NonNull final GBDevice device) {
+        return true;
+    }
+
+    @Override
     public boolean supportsManualHeartRateMeasurement(@NonNull final GBDevice device) {
         return false;
     }
@@ -300,19 +348,26 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
 
         final List<Integer> dateTime = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.DATE_TIME);
         dateTime.add(R.xml.devicesettings_timeformat);
+        dateTime.add(R.xml.devicesettings_world_clocks);
 
         final List<Integer> display = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.DISPLAY);
         display.add(R.xml.devicesettings_cmf_activity_types);
         display.add(R.xml.devicesettings_liftwrist_display_noshed);
+        display.add(R.xml.devicesettings_donotdisturb_on_off_follow);
+        if (supportsWidgets(device)) {
+            display.add(R.xml.devicesettings_widgets);
+        }
 
         final List<Integer> health = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.HEALTH);
         health.add(R.xml.devicesettings_heartrate_sleep_alert_activity_stress_spo2);
         health.add(R.xml.devicesettings_inactivity_dnd);
         health.add(R.xml.devicesettings_hydration_reminder_dnd);
+        health.add(R.xml.devicesettings_workout_detection);
 
         final List<Integer> notifications = deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.CALLS_AND_NOTIFICATIONS);
         notifications.add(R.xml.devicesettings_send_app_notifications);
         notifications.add(R.xml.devicesettings_bluetooth_calls);
+        notifications.add(R.xml.devicesettings_canned_reply_16);
         notifications.add(R.xml.devicesettings_transliteration);
 
         if (getContactsSlotCount(device) > 0) {
@@ -361,6 +416,22 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     public boolean supportsSunriseSunset() {
+        return false;
+    }
+
+    /**
+     * Whether goals are sent as the 27-byte payload used by the Nothing X app,
+     * instead of the 10-byte payload of the original Watch Pro.
+     */
+    public boolean supportsExtendedGoals() {
+        return false;
+    }
+
+    /**
+     * Whether watchfaces are uploaded into a numbered slot (9075), like the Nothing X app does,
+     * instead of the original Watch Pro's init request (9063).
+     */
+    public boolean supportsWatchfaceSlots() {
         return false;
     }
 

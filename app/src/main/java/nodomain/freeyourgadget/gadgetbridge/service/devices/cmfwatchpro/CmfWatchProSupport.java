@@ -38,6 +38,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -49,6 +50,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
+import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 import java.util.TimeZone;
 import java.util.UUID;
@@ -56,14 +59,18 @@ import java.util.UUID;
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
+import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventAppInfo;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventBatteryInfo;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventFindPhone;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventMusicControl;
+import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventNotificationControl;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventUpdateDeviceInfo;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventUpdatePreferences;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventVersionInfo;
 import nodomain.freeyourgadget.gadgetbridge.devices.cmfwatchpro.CmfWatchProCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.cmfwatchpro.CmfWidgetManager;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceApp;
 import nodomain.freeyourgadget.gadgetbridge.model.Alarm;
 import nodomain.freeyourgadget.gadgetbridge.model.BatteryState;
 import nodomain.freeyourgadget.gadgetbridge.model.CallSpec;
@@ -72,14 +79,17 @@ import nodomain.freeyourgadget.gadgetbridge.model.Contact;
 import nodomain.freeyourgadget.gadgetbridge.model.MusicSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.MusicStateSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
+import nodomain.freeyourgadget.gadgetbridge.model.Reminder;
 import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather;
 import nodomain.freeyourgadget.gadgetbridge.model.weather.WeatherMapper;
 import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec;
+import nodomain.freeyourgadget.gadgetbridge.model.WorldClock;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.AbstractBTLESingleDeviceSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BLETypeConversions;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.webview.CurrentPosition;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
+import nodomain.freeyourgadget.gadgetbridge.util.LimitedQueue;
 import nodomain.freeyourgadget.gadgetbridge.util.MediaManager;
 
 public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implements CmfCharacteristic.Handler {
@@ -116,6 +126,17 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
     private final byte[] authRandom1 = new byte[16];
     private final byte[] authAppSecret = new byte[16];
 
+    // Watchface ids on the watch, as last reported by it (null until known)
+    private List<Integer> watchfaceIds;
+    private int watchfaceMax = 7;
+
+    // Watchfaces are exposed to the app manager as UUIDs: fixed MSB, id as LSB
+    private static final long WATCHFACE_UUID_MSB = 0x434d465761746368L; // "CMFWatch"
+    protected static final String PREF_WATCHFACE_NAME_PREFIX = "cmf_watchface_name_";
+
+    // notification timestamp (seconds) -> reply action handle, for quick replies from the watch
+    private final LimitedQueue<Integer, Long> replyHandles = new LimitedQueue<>(16);
+
     private final CmfActivitySync activitySync = new CmfActivitySync(this);
     private final CmfPreferences preferences = new CmfPreferences(this);
     private CmfDataUploader dataUploader;
@@ -138,6 +159,11 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
     @Override
     protected TransactionBuilder initializeDevice(final TransactionBuilder builder) {
         builder.setDeviceState(GBDevice.State.INITIALIZING);
+
+        // Like the official app. Without it, every encrypted frame exceeds the default MTU and
+        // goes out as a long write, which the watch does not always handle - eg. contacts end
+        // up being stored from a stale buffer
+        builder.requestMtu(247);
 
         final BluetoothGattCharacteristic btCharacteristicCommandRead = getCharacteristic(UUID_CHARACTERISTIC_CMF_COMMAND_READ);
         if (btCharacteristicCommandRead == null) {
@@ -212,6 +238,8 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
         final byte[] secretKey = getSecretKey(getDevice());
 
         if (secretKey != null) {
+            characteristicCommandRead.setAuthKey(secretKey);
+            characteristicDataRead.setAuthKey(secretKey);
             characteristicCommandRead.setSessionKey(secretKey);
             characteristicCommandWrite.setSessionKey(secretKey);
             characteristicDataRead.setSessionKey(secretKey);
@@ -330,6 +358,8 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
 
                     evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences("authkey", GB.hexdump(secretKey)));
 
+                    characteristicCommandRead.setAuthKey(secretKey);
+                    characteristicDataRead.setAuthKey(secretKey);
                     characteristicCommandRead.setSessionKey(secretKey);
                     characteristicCommandWrite.setSessionKey(secretKey);
                     characteristicDataRead.setSessionKey(secretKey);
@@ -399,20 +429,105 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
                 //sendCommand(phase2builder, CmfCommand.ALARMS_GET);
                 //sendCommand(phase2builder, CmfCommand.CALL_REMINDER_REQUEST, 0x00);
                 preferences.setGoals(phase2builder);
+                preferences.setUserInfo(phase2builder);
+                preferences.requestSettings(phase2builder);
+                if (getCoordinator().supportsWatchfaceSlots()) {
+                    sendCommand(phase2builder, CmfCommand.WATCHFACE_LIST_REQUEST, (byte) 0x00);
+                    sendCommand(phase2builder, CmfCommand.WIDGETS_REQUEST, (byte) 0x00);
+                }
                 preferences.setMeasurementSystem(phase2builder);
                 preferences.setLanguage(phase2builder);
                 preferences.setTimeFormat(phase2builder);
-                preferences.setDisplayOnLift(phase2builder);
-                preferences.setHeartAlerts(phase2builder);
-                preferences.setSpo2MonitoringInterval(phase2builder);
-                preferences.setStressMonitoringInterval(phase2builder);
-                preferences.setStandingReminder(phase2builder);
-                preferences.setHydrationReminder(phase2builder);
                 preferences.setActivityTypes(phase2builder);
-                preferences.setCallReminders(phase2builder);
                 // TODO premature to mark as initialized?
                 phase2builder.setDeviceState(GBDevice.State.INITIALIZED);
                 phase2builder.queue();
+                return;
+            case QUICK_REPLY_SENT: {
+                // 01, app icon, 00, u32 notification timestamp, u8 sender length, sender, reply
+                final ByteBuffer replyBuf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
+                replyBuf.get();
+                replyBuf.get();
+                replyBuf.get();
+                final int notificationTimestamp = replyBuf.getInt();
+                final int senderLength = replyBuf.get() & 0xff;
+                replyBuf.position(replyBuf.position() + senderLength);
+                final byte[] replyBytes = new byte[replyBuf.remaining()];
+                replyBuf.get(replyBytes);
+                final String reply = new String(replyBytes, StandardCharsets.UTF_8);
+
+                sendCommand("ack quick reply", CmfCommand.QUICK_REPLY_ACK, (byte) 0x00);
+
+                final Long replyHandle = replyHandles.lookup(notificationTimestamp);
+                if (replyHandle == null) {
+                    LOG.warn("Got quick reply for unknown notification {}", notificationTimestamp);
+                    return;
+                }
+
+                LOG.debug("Got quick reply for notification {}: {}", notificationTimestamp, reply);
+
+                final GBDeviceEventNotificationControl deviceEvtNotificationControl = new GBDeviceEventNotificationControl();
+                deviceEvtNotificationControl.handle = replyHandle;
+                deviceEvtNotificationControl.event = GBDeviceEventNotificationControl.Event.REPLY;
+                deviceEvtNotificationControl.reply = reply;
+                evaluateGBDeviceEvent(deviceEvtNotificationControl);
+                return;
+            }
+            case QUICK_REPLIES_RESPONSE:
+                // 00 = set ok, 01 ... = quick replies list
+                if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected quick replies response {}", GB.hexdump(payload));
+                }
+                return;
+            case DATA_TRANSFER_AGPS_REQUEST:
+                // Sent on connect when the AGPS data on the watch is about a day old. It only
+                // accepts an AGPS upload after asking for it.
+                dataUploader.onAgpsRequested();
+                return;
+            case WIDGETS_RESPONSE:
+                // 00 = set ok, otherwise 01, flag, page count, pages
+                if (payload.length >= 3 && payload[0] == 0x01) {
+                    final String pages = GB.hexdump(ArrayUtils.subarray(payload, 2, payload.length));
+                    LOG.debug("Got widget pages {}", pages);
+                    evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences(CmfWidgetManager.PREF_WIDGET_PAGES, pages));
+                } else if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected widgets response {}", GB.hexdump(payload));
+                }
+                return;
+            case WATCHFACE_LIST_RESPONSE:
+                // 00 = set ok, otherwise the list (also pushed by the watch on changes):
+                // 01, selected index, count, max, count x u32 LE watchface id
+                if (payload.length < 4) {
+                    return;
+                }
+                final ByteBuffer watchfaceBuf = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+                watchfaceBuf.get();
+                final int selected = watchfaceBuf.get() & 0xff;
+                final int count = watchfaceBuf.get() & 0xff;
+                watchfaceMax = watchfaceBuf.get() & 0xff;
+                final List<Integer> ids = new ArrayList<>(count);
+                for (int i = 0; i < count && watchfaceBuf.remaining() >= 4; i++) {
+                    ids.add(watchfaceBuf.getInt());
+                }
+                LOG.debug("Watchfaces on watch: {}, selected index {}", ids, selected);
+                watchfaceIds = ids;
+                sendWatchfaceList();
+                return;
+            case WORLD_CLOCKS_RESPONSE:
+                // 00 = set ok, 01 ... = world clock list
+                if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected world clocks response {}", GB.hexdump(payload));
+                }
+                return;
+            case REMINDERS_RESPONSE:
+                // 00 = set ok, 01 ... = reminder list
+                if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected reminders response {}", GB.hexdump(payload));
+                }
+                return;
+            case CONTACTS_SET:
+                // Reply to CONTACTS_GET: 57 bytes per contact (32 name, 25 number)
+                LOG.debug("Got {} contacts from watch: {}", payload.length / 57, GB.hexdump(payload));
                 return;
             case BATTERY:
                 final int battery = payload[0] & 0xff;
@@ -455,12 +570,6 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
                 }
                 evaluateGBDeviceEvent(findPhoneEvent);
                 return;
-            case CALL_REMINDER_RESPONSE:
-                LOG.debug("Got call reminder response: {}", GB.hexdump(payload));
-                // 00 -> ack set
-                // 01:00 -> disabled
-                // 01:01 -> enabled
-                break;
             case MUSIC_INFO_ACK:
                 LOG.debug("Got music info ack");
                 break;
@@ -586,6 +695,11 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
         return authKeyBytes;
     }
 
+    @Nullable
+    protected List<Integer> getWatchfaceIds() {
+        return watchfaceIds;
+    }
+
     protected CmfWatchProCoordinator getCoordinator() {
         return (CmfWatchProCoordinator) gbDevice.getDeviceCoordinator();
     }
@@ -628,9 +742,24 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
         final ByteBuffer buf = ByteBuffer.allocate(7 + senderOrTitleBytes.length + bodyBytes.length)
                 .order(ByteOrder.BIG_ENDIAN);
 
+        // The watch identifies the notification by its timestamp when replying
+        final int notificationTimestamp = (int) (notificationSpec.getWhen() / 1000);
+        NotificationSpec.Action replyAction = null;
+        if (notificationSpec.getAttachedActions() != null) {
+            for (final NotificationSpec.Action action : notificationSpec.getAttachedActions()) {
+                if (action != null && action.isReply()) {
+                    replyAction = action;
+                    break;
+                }
+            }
+        }
+        if (replyAction != null) {
+            replyHandles.add(notificationTimestamp, replyAction.getHandle());
+        }
+
         buf.put(CmfNotificationIcon.forNotification(notificationSpec).getCode());
-        buf.put((byte) 0x00); // ?
-        buf.putInt((int) (notificationSpec.getWhen() / 1000));
+        buf.put((byte) (replyAction != null ? 0x02 : 0x00)); // 02 = can reply
+        buf.putInt(notificationTimestamp);
         buf.put((byte) senderOrTitleBytes.length);
         buf.put(senderOrTitleBytes);
         buf.put(bodyBytes);
@@ -640,6 +769,15 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
 
     @Override
     public void onSetContacts(final ArrayList<? extends Contact> contacts) {
+        if (contacts.isEmpty()) {
+            // The official app sends a single zero byte to clear all contacts
+            final TransactionBuilder builder = createTransactionBuilder("clear contacts");
+            sendCommand(builder, CmfCommand.CONTACTS_SET, (byte) 0x00);
+            sendCommand(builder, CmfCommand.CONTACTS_GET, (byte) 0x00);
+            builder.queue();
+            return;
+        }
+
         final ByteBuffer buf = ByteBuffer.allocate(57 * contacts.size()).order(ByteOrder.BIG_ENDIAN);
 
         for (final Contact contact : contacts) {
@@ -652,7 +790,24 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
             buf.put(new byte[25 - numberBytes.length]);
         }
 
-        sendCommand("set contacts", CmfCommand.CONTACTS_SET, ArrayUtils.subarray(buf.array(), 0, buf.position()));
+        final TransactionBuilder builder = createTransactionBuilder("set contacts");
+        sendCommand(builder, CmfCommand.CONTACTS_SET, ArrayUtils.subarray(buf.array(), 0, buf.position()));
+        // The official app always reads the contacts back after setting them
+        sendCommand(builder, CmfCommand.CONTACTS_GET, (byte) 0x00);
+        builder.queue();
+    }
+
+    @Override
+    public void onChangePhoneSilentMode(final int ringerMode) {
+        if (!getDevicePrefs().getBoolean(DeviceSettingsPreferenceConst.PREF_DO_NOT_DISTURB_FOLLOW_PHONE, false)) {
+            return;
+        }
+
+        final boolean dndEnabled = ringerMode == AudioManager.RINGER_MODE_SILENT;
+        LOG.info("Phone ringer mode changed to {}, setting DND = {}", ringerMode, dndEnabled);
+
+        evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences(DeviceSettingsPreferenceConst.PREF_DO_NOT_DISTURB_BOOL, dndEnabled));
+        sendCommand("set dnd", CmfCommand.DO_NOT_DISTURB, (byte) (dndEnabled ? 0x01 : 0x00));
     }
 
     @Override
@@ -697,13 +852,102 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
     }
 
     @Override
+    public void onSetReminders(final ArrayList<? extends Reminder> reminders) {
+        final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        baos.write(0x01); // set
+        baos.write(reminders.size());
+
+        int id = 1;
+        for (final Reminder reminder : reminders) {
+            final byte[] messageBytes = nodomain.freeyourgadget.gadgetbridge.util.StringUtils.truncateToBytes(
+                    reminder.getMessage(),
+                    getCoordinator().getMaximumReminderMessageLength()
+            );
+
+            // Reminder.ONCE..EVERY_YEAR match the watch values
+            int repetition = reminder.getRepetition();
+            if (repetition < Reminder.ONCE || repetition > Reminder.EVERY_YEAR) {
+                LOG.warn("Unknown reminder repetition {}, sending once", repetition);
+                repetition = Reminder.ONCE;
+            }
+
+            final ByteBuffer buf = ByteBuffer.allocate(10 + messageBytes.length).order(ByteOrder.BIG_ENDIAN);
+            buf.put((byte) id++);
+            buf.put((byte) 0x01); // alert
+            buf.putInt((int) (reminder.getDate().getTime() / 1000L));
+            buf.put((byte) 0x00); // completed
+            buf.put((byte) 0x00); // weekday mask, for custom repetition (5)
+            buf.put((byte) repetition);
+            buf.put((byte) messageBytes.length);
+            buf.put(messageBytes);
+            baos.write(buf.array(), 0, buf.position());
+        }
+
+        sendCommand("set reminders", CmfCommand.REMINDERS_REQUEST, baos.toByteArray());
+    }
+
+    @Override
+    public void onSetWorldClocks(final ArrayList<? extends WorldClock> clocks) {
+        final Instant now = Instant.now();
+        final List<byte[]> entries = new ArrayList<>();
+
+        for (final WorldClock clock : clocks) {
+            final Integer cityId = CmfWorldClockCities.findCityId(clock.getTimeZoneId(), now);
+            if (cityId == null) {
+                LOG.warn("No watch city for time zone {}, skipping {}", clock.getTimeZoneId(), clock.getLabel());
+                continue;
+            }
+
+            // The watch knows the city's base offset, but not its DST rules
+            final int[] dst = CmfWorldClockCities.getDst(Objects.requireNonNull(CmfWorldClockCities.getZoneId(cityId)), now);
+            LOG.debug("World clock {} ({}) -> city {}, dst {}", clock.getLabel(), clock.getTimeZoneId(), cityId, dst);
+
+            final ByteBuffer buf = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
+            buf.putShort(cityId.shortValue());
+            buf.putShort((short) dst[0]);
+            buf.putInt(dst[1]);
+            buf.putInt(dst[2]);
+            entries.add(buf.array());
+        }
+
+        final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        baos.write(0x01); // set
+        baos.write(entries.size());
+        for (final byte[] entry : entries) {
+            baos.write(entry, 0, entry.length);
+        }
+
+        sendCommand("set world clocks", CmfCommand.WORLD_CLOCKS_REQUEST, baos.toByteArray());
+    }
+
+    @Override
     public void onSetCallState(final CallSpec callSpec) {
         super.onSetCallState(callSpec); // TODO onSetCallState
     }
 
     @Override
     public void onSetCannedMessages(final CannedMessagesSpec cannedMessagesSpec) {
-        super.onSetCannedMessages(cannedMessagesSpec); // TODO onSetCannedMessages
+        if (cannedMessagesSpec.getType() != CannedMessagesSpec.TYPE_GENERIC) {
+            LOG.warn("Unsupported canned messages type {}", cannedMessagesSpec.getType());
+            return;
+        }
+
+        final String[] messages = cannedMessagesSpec.getCannedMessages() != null ? cannedMessagesSpec.getCannedMessages() : new String[0];
+        final int count = Math.min(messages.length, getCoordinator().getCannedRepliesSlotCount(getDevice()));
+
+        final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        baos.write(0x01); // set
+        baos.write(count);
+        for (int i = 0; i < count; i++) {
+            // The official app allows up to 140 characters
+            final byte[] messageBytes = nodomain.freeyourgadget.gadgetbridge.util.StringUtils.truncateToBytes(messages[i], 140);
+            baos.write(i + 1);
+            baos.write(messageBytes.length & 0xff);
+            baos.write((messageBytes.length >> 8) & 0xff);
+            baos.write(messageBytes, 0, messageBytes.length);
+        }
+
+        sendCommand("set quick replies", CmfCommand.QUICK_REPLIES_REQUEST, baos.toByteArray());
     }
 
     @Override
@@ -772,12 +1016,67 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
 
     @Override
     public void onAppInfoReq() {
-        super.onAppInfoReq(); // TODO onAppInfoReq
+        if (!getCoordinator().supportsWatchfaceSlots()) {
+            super.onAppInfoReq();
+            return;
+        }
+        // The reply updates the app list
+        sendCommand("request watchface list", CmfCommand.WATCHFACE_LIST_REQUEST, (byte) 0x00);
     }
 
     @Override
     public void onAppStart(final UUID uuid, final boolean start) {
-        super.onAppStart(uuid, start); // TODO onAppStart for watchfaces
+        if (!start || !getCoordinator().supportsWatchfaceSlots()) {
+            super.onAppStart(uuid, start);
+            return;
+        }
+
+        final List<Integer> ids = watchfaceIds;
+        final int index = ids != null ? ids.indexOf((int) uuid.getLeastSignificantBits()) : -1;
+        if (index < 0) {
+            LOG.warn("Unknown watchface {}", uuid);
+            return;
+        }
+
+        LOG.debug("Selecting watchface {} at index {}", ids.get(index), index);
+
+        final ByteBuffer buf = ByteBuffer.allocate(4 + 4 * ids.size()).order(ByteOrder.LITTLE_ENDIAN);
+        buf.put((byte) 0x01); // set
+        buf.put((byte) index);
+        buf.put((byte) ids.size());
+        buf.put((byte) watchfaceMax);
+        for (final int id : ids) {
+            buf.putInt(id);
+        }
+        sendCommand("select watchface", CmfCommand.WATCHFACE_LIST_REQUEST, buf.array());
+    }
+
+    @Override
+    public void onAppDelete(final UUID uuid) {
+        // No known command - the official app cannot delete watchfaces either
+        GB.toast(getContext(), getContext().getString(R.string.cmf_watchface_delete_on_watch), Toast.LENGTH_LONG, GB.INFO);
+    }
+
+    private void sendWatchfaceList() {
+        final List<Integer> ids = watchfaceIds;
+        if (ids == null || !getCoordinator().supportsWatchfaceSlots()) {
+            return;
+        }
+
+        final GBDeviceApp[] apps = new GBDeviceApp[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            final int id = ids.get(i);
+            // The watch only knows the ids, names are remembered for watchfaces uploaded by us
+            final String name = getDevicePrefs().getString(
+                    PREF_WATCHFACE_NAME_PREFIX + id,
+                    getContext().getString(R.string.cmf_watchface_unknown_name, id)
+            );
+            apps[i] = new GBDeviceApp(new UUID(WATCHFACE_UUID_MSB, id), name, "", "", GBDeviceApp.Type.WATCHFACE);
+        }
+
+        final GBDeviceEventAppInfo appInfoEvent = new GBDeviceEventAppInfo();
+        appInfoEvent.apps = apps;
+        evaluateGBDeviceEvent(appInfoEvent);
     }
 
     @Override

@@ -31,6 +31,7 @@ import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHandler;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHelper;
+import nodomain.freeyourgadget.gadgetbridge.devices.CmfHeartRateRestingSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfHeartRateSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfSleepSessionSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfSleepStageSampleProvider;
@@ -42,6 +43,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.cmfwatchpro.workout.CmfActiv
 import nodomain.freeyourgadget.gadgetbridge.devices.cmfwatchpro.workout.CmfWorkoutSummaryParser;
 import nodomain.freeyourgadget.gadgetbridge.entities.BaseActivitySummary;
 import nodomain.freeyourgadget.gadgetbridge.entities.CmfActivitySample;
+import nodomain.freeyourgadget.gadgetbridge.entities.CmfHeartRateRestingSample;
 import nodomain.freeyourgadget.gadgetbridge.entities.CmfHeartRateSample;
 import nodomain.freeyourgadget.gadgetbridge.entities.CmfSleepSessionSample;
 import nodomain.freeyourgadget.gadgetbridge.entities.CmfSleepStageSample;
@@ -216,9 +218,34 @@ public class CmfActivitySync {
         }
     }
 
-    private static void handleHeartRateResting(final byte[] payload) {
-        // TODO persist resting HR samples;
-        LOG.warn("Persisting resting HR samples is not implemented");
+    private void handleHeartRateResting(final byte[] payload) {
+        if (payload.length % 5 != 0) {
+            LOG.error("Resting heart rate payload size {} not divisible by 5", payload.length);
+            return;
+        }
+
+        LOG.debug("Got {} resting heart rate samples", payload.length / 5);
+
+        final ByteBuffer buf = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+
+        final List<CmfHeartRateRestingSample> samples = new ArrayList<>();
+
+        while (buf.remaining() > 0) {
+            final CmfHeartRateRestingSample sample = new CmfHeartRateRestingSample();
+            sample.setTimestamp(buf.getInt() * 1000L);
+            sample.setHeartRate(buf.get() & 0xff);
+
+            samples.add(sample);
+        }
+
+        try (DBHandler handler = GBApplication.acquireDB()) {
+            final DaoSession session = handler.getDaoSession();
+            final CmfHeartRateRestingSampleProvider sampleProvider = new CmfHeartRateRestingSampleProvider(getDevice(), session);
+
+            sampleProvider.persistSamples(samples, getContext());
+        } catch (final Exception e) {
+            GB.toast(getContext(), "Error saving resting heart rate samples", Toast.LENGTH_LONG, GB.ERROR, e);
+        }
     }
 
     private void handleSleepData(final byte[] payload) {

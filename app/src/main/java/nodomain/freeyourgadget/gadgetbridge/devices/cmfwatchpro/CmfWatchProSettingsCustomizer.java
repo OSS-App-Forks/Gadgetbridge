@@ -44,6 +44,8 @@ public class CmfWatchProSettingsCustomizer implements DeviceSpecificSettingsCust
                 DeviceSettingsPreferenceConst.PREF_HEARTRATE_STRESS_RELAXATION_REMINDER,
                 DeviceSettingsPreferenceConst.PREF_INACTIVITY_START,
                 DeviceSettingsPreferenceConst.PREF_INACTIVITY_END,
+                DeviceSettingsPreferenceConst.PREF_WORKOUT_DETECTION_CATEGORIES,
+                DeviceSettingsPreferenceConst.PREF_WORKOUT_DETECTION_SENSITIVITY,
         };
 
         for (final String prefKey : prefsToHide) {

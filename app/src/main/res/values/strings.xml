@@ -806,6 +806,8 @@
     <string name="title_activity_mi_band_pairing">Pair your Mi Band</string>
     <string name="pairing">Pairing with %s…</string>
     <string name="pairing_step_bond">Bluetooth bond</string>
+    <string name="lifesense_pairing_confirm_on_watch">Confirm the pairing on the watch</string>
+    <string name="lifesense_pairing_rejected">Pairing was rejected on the watch</string>
     <string name="pairing_failed_connect">Could not connect to %1$s.</string>
     <string name="pairing_success">Paired with %1$s</string>
     <string name="pairing_change_auth_key">Change auth key</string>
@@ -3806,6 +3808,7 @@
     <string name="devicetype_realme_buds_t300" translatable="false">Realme Buds T300</string>
     <string name="devicetype_realme_buds_air_5_pro" translatable="false">Realme Buds Air 5 Pro</string>
     <string name="devicetype_realme_buds_air_6_pro" translatable="false">Realme Buds Air 6 Pro</string>
+    <string name="devicetype_realme_watch_s" translatable="false">realme Watch S</string>
     <string name="devicetype_galaxybuds" translatable="false">Galaxy Buds</string>
     <string name="devicetype_galaxybuds_live" translatable="false">Galaxy Buds Live</string>
     <string name="devicetype_galaxybuds_pro" translatable="false">Galaxy Buds Pro</string>

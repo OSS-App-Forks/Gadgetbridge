@@ -44,6 +44,7 @@ import androidx.annotation.RequiresApi;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.BlockingDeque;
@@ -102,6 +103,9 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
     private final HandlerThread mReceiverThread;
     private final Handler mReceiverHandler;
     private final Handler mGattConnectTimeoutHandler;
+    private final Handler mServiceDiscoveryTimeoutHandler = new Handler(Looper.getMainLooper());
+    /** Set when the connection was dropped because the service discovery did not finish in time. */
+    private volatile boolean mServiceDiscoveryTimedOut;
 
     private class DispatchRunnable implements Runnable {
         @Override
@@ -390,6 +394,46 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
         return mBluetoothGatt != null;
     }
 
+    /**
+     * Drops the connection if the service discovery does not finish in time, when the device support
+     * asks for it, instead of waiting for the 30 s ATT timeout of a stalled request.
+     */
+    private void startServiceDiscoveryTimeout(final BluetoothGatt gatt) {
+        final long timeout = mDeviceSupport.getServiceDiscoveryTimeout();
+        if (timeout <= 0) {
+            return;
+        }
+        mServiceDiscoveryTimeoutHandler.removeCallbacksAndMessages(null);
+        mServiceDiscoveryTimeoutHandler.postDelayed(() -> {
+            synchronized (mGattMonitor) {
+                if (gatt != mBluetoothGatt) {
+                    return;
+                }
+                LOG.warn("Service discovery did not finish within {} ms, disconnecting", timeout);
+                mServiceDiscoveryTimedOut = true;
+                gatt.disconnect();
+            }
+        }, timeout);
+    }
+
+    /**
+     * Clears Android's cached services of the device, through the hidden BluetoothGatt.refresh(), if the
+     * device support asks for it. This only works while the client is registered, i.e. between the connection
+     * and closing the gatt object.
+     */
+    private void maybeClearGattCache(final BluetoothGatt gatt) {
+        if (gatt == null || !mDeviceSupport.clearGattCacheOnConnect()) {
+            return;
+        }
+        try {
+            final Method refresh = gatt.getClass().getMethod("refresh");
+            final Object result = refresh.invoke(gatt);
+            LOG.info("clearGattCache: refresh returned {}", result);
+        } catch (final Exception e) {
+            LOG.warn("clearGattCache: failed", e);
+        }
+    }
+
     private void setDeviceConnectionState(final State newState) {
         LOG.debug("setDeviceConnectionState: from {} to {}", mGbDevice.getState(), newState);
         mGbDevice.setState(newState);
@@ -404,6 +448,7 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
             if (gatt != null) {
                 mBluetoothGatt = null;
                 LOG.info("disconnect: disconnecting BluetoothGatt");
+                maybeClearGattCache(gatt);
                 gatt.disconnect();
                 gatt.close();
             }
@@ -424,6 +469,8 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
 
     private void handleDisconnected(int status) {
         LOG.debug("handleDisconnected: {}", BleNamesResolver.getConnectionStatusString(status));
+        mServiceDiscoveryTimeoutHandler.removeCallbacksAndMessages(null);
+        maybeClearGattCache(mBluetoothGatt);
         internalGattCallback.Delegate.reset();
         mTransactions.clear();
         mPauseTransaction = false;
@@ -485,6 +532,12 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
             } else {
                 forceDisconnect = true;
             }
+        }
+
+        if (mServiceDiscoveryTimedOut) {
+            // Reconnect with a new gatt object, reusing the stalled one is not reliable
+            mServiceDiscoveryTimedOut = false;
+            forceDisconnect = true;
         }
 
         if (forceDisconnect) {
@@ -662,6 +715,7 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
                     LOG.info("onConnectionStateChange: Connected to {}", gatt.getDevice().getAddress());
                     mGattConnectTimeoutHandler.removeCallbacksAndMessages(null);
                     setDeviceConnectionState(State.CONNECTED);
+                    maybeClearGattCache(gatt);
 
                     // discover services in the main thread (appears to fix Samsung connection problems)
                     final long delayMillis = mDeviceSupport.getServiceDiscoveryDelay(bondState != BluetoothDevice.BOND_NONE);
@@ -672,6 +726,7 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
                             if (bluetoothGatt == null) {
                                 return;
                             }
+                            startServiceDiscoveryTimeout(bluetoothGatt);
                             List<BluetoothGattService> services = bluetoothGatt.getServices();
                             if (services != null && !services.isEmpty()) {
                                 LOG.info("onConnectionStateChange: using cached services, skipping discovery");
@@ -699,6 +754,7 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
         @Override
         public void onServicesDiscovered(BluetoothGatt gatt, int status) {
             LOG.debug("onServicesDiscovered: {}", BleNamesResolver.getStatusString(status));
+            mServiceDiscoveryTimeoutHandler.removeCallbacksAndMessages(null);
 
             if (!checkCorrectGattInstance(gatt, "onServicesDiscovered check")) {
                 return;

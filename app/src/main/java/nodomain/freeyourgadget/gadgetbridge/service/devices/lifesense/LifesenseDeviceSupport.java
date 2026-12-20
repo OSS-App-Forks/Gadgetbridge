@@ -24,6 +24,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -73,9 +74,12 @@ import nodomain.freeyourgadget.gadgetbridge.service.btle.GattService;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.util.AlarmUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
+import nodomain.freeyourgadget.gadgetbridge.util.preferences.DevicePrefs;
 
 public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
     private static final Logger LOG = LoggerFactory.getLogger(LifesenseDeviceSupport.class);
+
+    private static final String PREF_PREFIX_SENT_PACKET = "lifesense_sent_";
 
     private final A5Packet.Reassembler loginReassembler = new A5Packet.Reassembler();
     private final A5Packet.Reassembler dataReassembler = new A5Packet.Reassembler();
@@ -225,6 +229,7 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
             // The watch is not bound to any phone yet. Request a random code, which we just send back,
             // and the user then confirms the pairing on the watch.
             GB.toast(getContext(), R.string.lifesense_pairing_confirm_on_watch, Toast.LENGTH_LONG, GB.INFO);
+            forgetSentPackets();
             writePacket(builder, new A5Packet(packet.getSerial(), PAIR_MODE_RANDOM_CODE, new byte[0]));
         } else {
             final ByteBuffer buf = ByteBuffer.allocate(6);
@@ -252,6 +257,10 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
             case CMD_REMOTE_CONTROL:
                 sendAck(packet);
                 handleRemoteControl(packet.getData());
+                return;
+            case CMD_DIAL_STYLE:
+                sendAck(packet);
+                handleDialStyle(packet.getData());
                 return;
         }
 
@@ -376,10 +385,19 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         writePacket(builder, encodeTimeFormat());
         writePacket(builder, encodeDistanceUnit());
         writePacket(builder, encodeLanguage());
+        writePacket(builder, encodeHeartRateDetect());
+        if (heartRateIntervalMinutes() > 0) {
+            writePacket(builder, encodeHeartRateInterval());
+        }
+        writePacket(builder, encodeHeartRateAlert());
         // Automatic SpO2 measurements are never recorded, so keep it off like the official app
         writePacket(builder, encodeConfigItem(CONFIG_SPO2_MONITOR, (byte) 0));
+        // Like the official app, don't resend unchanged reminders, as that might restart their countdown
+        writeIfChanged(builder, encodeSedentaryReminder());
+        writeIfChanged(builder, encodeDrinkWaterReminder());
         writePacket(builder, encodeCameraMode());
         writePacket(builder, encodeTemperatureUnit());
+        writePacket(builder, new A5Packet(SERIAL_PHONE, CMD_DATA_QUERY, new byte[]{QUERY_DIAL_STYLE, 0, 0, 0, 0}));
         builder.queue();
         onSendWeather();
     }
@@ -405,6 +423,30 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         final GBDeviceEventBatteryInfo batteryInfo = new GBDeviceEventBatteryInfo();
         batteryInfo.level = level;
         evaluateGBDeviceEvent(batteryInfo);
+    }
+
+    /** {@code [current][count][slot...]} */
+    private void handleDialStyle(final byte[] data) {
+        if (data.length < 2) {
+            return;
+        }
+        final int current = data[0] & 0xff;
+        final int count = Math.min(data[1] & 0xff, data.length - 2);
+        final byte[] slots = Arrays.copyOfRange(data, 2, 2 + count);
+        LOG.debug("Watch face {} of {}", current, GB.hexdump(slots));
+        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                .putString(PREF_WATCH_FACE, String.valueOf(current))
+                .putString(PREF_WATCH_FACE_SLOTS, GB.hexdump(slots))
+                .apply();
+    }
+
+    private A5Packet encodeWatchFace() {
+        final DevicePrefs prefs = getDevicePrefs();
+        final byte[] slots = GB.hexStringToByteArray(prefs.getString(PREF_WATCH_FACE_SLOTS, "010203040506"));
+        final byte[] data = new byte[7];
+        System.arraycopy(slots, 0, data, 0, Math.min(6, slots.length));
+        data[6] = (byte) Integer.parseInt(prefs.getString(PREF_WATCH_FACE, "1"));
+        return new A5Packet(SERIAL_PHONE, CMD_DIAL_SELECT, data);
     }
 
     private void handleRemoteControl(final byte[] data) {
@@ -854,8 +896,56 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
             case DeviceSettingsPreferenceConst.PREF_LANGUAGE:
                 packet = encodeLanguage();
                 break;
+            case DeviceSettingsPreferenceConst.PREF_HEARTRATE_MEASUREMENT_INTERVAL:
+                // Like the official app: switch detection on or off, then set the interval
+                final TransactionBuilder builder = createTransactionBuilder("config " + config);
+                writePacket(builder, encodeHeartRateDetect());
+                if (heartRateIntervalMinutes() > 0) {
+                    writePacket(builder, encodeHeartRateInterval());
+                }
+                builder.queue();
+                return;
+            case DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_HIGH_THRESHOLD:
+            case DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_LOW_THRESHOLD:
+                packet = encodeHeartRateAlert();
+                break;
+            case DeviceSettingsPreferenceConst.PREF_ACTIVATE_DISPLAY_ON_LIFT:
+            case DeviceSettingsPreferenceConst.PREF_DISPLAY_ON_LIFT_START:
+            case DeviceSettingsPreferenceConst.PREF_DISPLAY_ON_LIFT_END:
+                packet = encodeLiftWrist();
+                break;
+            case DeviceSettingsPreferenceConst.PREF_INACTIVITY_ENABLE:
+            case DeviceSettingsPreferenceConst.PREF_INACTIVITY_THRESHOLD:
+            case DeviceSettingsPreferenceConst.PREF_INACTIVITY_START:
+            case DeviceSettingsPreferenceConst.PREF_INACTIVITY_END:
+            case DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND:
+            case DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_START:
+            case DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_END:
+                packet = encodeSedentaryReminder();
+                rememberSent(packet);
+                break;
+            case DeviceSettingsPreferenceConst.PREF_HYDRATION_SWITCH:
+            case DeviceSettingsPreferenceConst.PREF_HYDRATION_PERIOD:
+            case DeviceSettingsPreferenceConst.PREF_HYDRATION_REMINDER_START:
+            case DeviceSettingsPreferenceConst.PREF_HYDRATION_REMINDER_END:
+            case DeviceSettingsPreferenceConst.PREF_HYDRATION_DND:
+            case DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_START:
+            case DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_END:
+            case "pref_hydration_mo":
+            case "pref_hydration_tu":
+            case "pref_hydration_we":
+            case "pref_hydration_th":
+            case "pref_hydration_fr":
+            case "pref_hydration_sa":
+            case "pref_hydration_su":
+                packet = encodeDrinkWaterReminder();
+                rememberSent(packet);
+                break;
             case DeviceSettingsPreferenceConst.PREF_CAMERA_REMOTE:
                 packet = encodeCameraMode();
+                break;
+            case PREF_WATCH_FACE:
+                packet = encodeWatchFace();
                 break;
             case SettingsActivity.PREF_UNIT_TEMPERATURE:
                 packet = encodeTemperatureUnit();
@@ -984,6 +1074,27 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         return new A5Packet(SERIAL_PHONE, CMD_LANGUAGE, data);
     }
 
+    /** 0 for off */
+    private int heartRateIntervalMinutes() {
+        return Integer.parseInt(getDevicePrefs().getString(DeviceSettingsPreferenceConst.PREF_HEARTRATE_MEASUREMENT_INTERVAL, "0")) / 60;
+    }
+
+    private A5Packet encodeHeartRateDetect() {
+        return new A5Packet(SERIAL_PHONE, CMD_HEART_RATE_DETECT, new byte[]{(byte) (heartRateIntervalMinutes() > 0 ? 1 : 0)});
+    }
+
+    private A5Packet encodeHeartRateInterval() {
+        return new A5Packet(SERIAL_PHONE, CMD_HEART_RATE_INTERVAL, new byte[]{1, (byte) heartRateIntervalMinutes()});
+    }
+
+    private A5Packet encodeHeartRateAlert() {
+        final DevicePrefs prefs = getDevicePrefs();
+        final int high = prefs.getInt(DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_HIGH_THRESHOLD, 0);
+        final int low = prefs.getInt(DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_LOW_THRESHOLD, 0);
+        final int flags = (high > 0 ? 0x01 : 0) | (low > 0 ? 0x02 : 0);
+        return new A5Packet(SERIAL_PHONE, CMD_HEART_RATE_ALERT, new byte[]{0, 0, 0, 0, (byte) high, (byte) low, (byte) flags});
+    }
+
     /**
      * In camera mode, the shutter of the watch sends volume down over its HID service (needs the bond),
      * which camera apps use to take a picture.
@@ -992,6 +1103,102 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         final boolean enabled = getDevicePrefs().getBoolean(DeviceSettingsPreferenceConst.PREF_CAMERA_REMOTE, false);
         // [enabled][refresh = 1][reserved:4]
         return new A5Packet(SERIAL_PHONE, CMD_CAMERA_MODE, new byte[]{(byte) (enabled ? 1 : 0), 1, 0, 0, 0, 0});
+    }
+
+    private A5Packet encodeLiftWrist() {
+        final DevicePrefs prefs = getDevicePrefs();
+        final String mode = prefs.getString(DeviceSettingsPreferenceConst.PREF_ACTIVATE_DISPLAY_ON_LIFT, "on");
+        final boolean scheduled = "scheduled".equals(mode);
+        final int[] start = scheduled ? parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_DISPLAY_ON_LIFT_START, "00:00")) : new int[]{0, 0};
+        final int[] end = scheduled ? parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_DISPLAY_ON_LIFT_END, "23:59")) : new int[]{23, 59};
+        final ByteBuffer buf = ByteBuffer.allocate(13);
+        buf.put((byte) ("off".equals(mode) ? 0 : 1));
+        buf.put((byte) start[0]).put((byte) start[1]);
+        buf.put((byte) end[0]).put((byte) end[1]);
+        buf.putInt(1); // functions, bit 0 "screen power on", as the official app sets it
+        buf.putInt(0);
+        return new A5Packet(SERIAL_PHONE, CMD_LIFT_WRIST, buf.array());
+    }
+
+    /** Same values as the official app: every day, continuous vibration for 10 s. */
+    private A5Packet encodeSedentaryReminder() {
+        final DevicePrefs prefs = getDevicePrefs();
+        return encodeReminder(
+                REMINDER_SEDENTARY,
+                2,
+                prefs.getBoolean(DeviceSettingsPreferenceConst.PREF_INACTIVITY_ENABLE, false),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_INACTIVITY_START, "06:00")),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_INACTIVITY_END, "22:00")),
+                prefs.getInt(DeviceSettingsPreferenceConst.PREF_INACTIVITY_THRESHOLD, 60),
+                0x7f, // every day
+                prefs.getBoolean(DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND, false),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_START, "12:00")),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_END, "14:00"))
+        );
+    }
+
+    /**
+     * The official app uses CMD_REMINDER on firmware 1.3.0.19 and later ("nap alarm support"),
+     * 0xF4 (interval and time window only) on older firmware.
+     */
+    private A5Packet encodeDrinkWaterReminder() {
+        final DevicePrefs prefs = getDevicePrefs();
+        return encodeReminder(
+                REMINDER_DRINK_WATER,
+                1,
+                prefs.getBoolean(DeviceSettingsPreferenceConst.PREF_HYDRATION_SWITCH, false),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_HYDRATION_REMINDER_START, "08:00")),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_HYDRATION_REMINDER_END, "22:00")),
+                prefs.getInt(DeviceSettingsPreferenceConst.PREF_HYDRATION_PERIOD, 90),
+                hydrationWeekMask(prefs),
+                prefs.getBoolean(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND, false),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_START, "12:00")),
+                parseTime(prefs.getString(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_END, "14:00"))
+        );
+    }
+
+    /** Reminders use the SDK's weekday bits, Monday = 0x01 ... Sunday = 0x40, unlike the alarms */
+    private static int hydrationWeekMask(final DevicePrefs prefs) {
+        int mask = 0;
+        for (int i = 0; i < PREF_HYDRATION_DAYS.length; i++) {
+            if (prefs.getBoolean(PREF_HYDRATION_DAYS[i], true)) {
+                mask |= 1 << i;
+            }
+        }
+        return mask;
+    }
+
+    /**
+     * {@code [type][on][count] [idx][en][sh][sm][eh][em][mode = interval][cycle:2][weekMask][vibMode][vibSec][s1][s2]
+     * [dndEn][dsh][dsm][deh][dem]}, with the item values of the official app
+     */
+    private static A5Packet encodeReminder(final byte type, final int index, final boolean enabled,
+                                           final int[] start, final int[] end, final int intervalMinutes,
+                                           final int weekMask, final boolean dnd, final int[] dndStart, final int[] dndEnd) {
+        final ByteBuffer buf = ByteBuffer.allocate(22);
+        buf.put(type).put((byte) 1).put((byte) 1);
+        buf.put((byte) index);
+        buf.put((byte) (enabled ? 1 : 0));
+        buf.put((byte) start[0]).put((byte) start[1]);
+        buf.put((byte) end[0]).put((byte) end[1]);
+        buf.put((byte) 1);
+        buf.putShort((short) intervalMinutes);
+        buf.put((byte) weekMask);
+        buf.put((byte) 0).put((byte) 10).put((byte) 8).put((byte) 6); // continuous vibration for 10 s
+        buf.put((byte) (dnd ? 1 : 0));
+        buf.put((byte) dndStart[0]).put((byte) dndStart[1]);
+        buf.put((byte) dndEnd[0]).put((byte) dndEnd[1]);
+        return new A5Packet(SERIAL_PHONE, CMD_REMINDER, buf.array());
+    }
+
+    private static int[] parseTime(final String time) {
+        try {
+            final String[] parts = time.split(":");
+            return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1])};
+        } catch (final Exception e) {
+            LOG.warn("Invalid time {}", time);
+            return new int[]{0, 0};
+        }
     }
 
     private byte[] encodeUserInfo() {
@@ -1004,7 +1211,7 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         buf.putInt(user.getStepsGoal() * 7); // weekly goal
         buf.put(new byte[4]);
         buf.put((byte) 0x00); // do not clear data
-        buf.put((byte) 0x00); // heart rate detection off
+        buf.put((byte) (heartRateIntervalMinutes() > 0 ? 0x01 : 0x00));
         buf.put(new byte[]{8, 0, 22, 0}); // heart rate detection period, as sent by the official app
         return buf.array();
     }
@@ -1018,6 +1225,39 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         final TransactionBuilder builder = createTransactionBuilder(taskName);
         writePacket(builder, packet);
         builder.queue();
+    }
+
+    /** Keyed by command and first data byte (the reminder type). */
+    private static String sentPacketKey(final A5Packet packet) {
+        return String.format(Locale.ROOT, "%s%02x_%02x", PREF_PREFIX_SENT_PACKET, packet.getCommand(), packet.getData()[0]);
+    }
+
+    private void writeIfChanged(final TransactionBuilder builder, final A5Packet packet) {
+        final String sent = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).getString(sentPacketKey(packet), null);
+        if (GB.hexdump(packet.getData()).equals(sent)) {
+            LOG.debug("Not resending unchanged {}", packet);
+            return;
+        }
+        writePacket(builder, packet);
+        rememberSent(packet);
+    }
+
+    private void rememberSent(final A5Packet packet) {
+        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                .putString(sentPacketKey(packet), GB.hexdump(packet.getData()))
+                .apply();
+    }
+
+    /** A newly paired watch has none of our settings. */
+    private void forgetSentPackets() {
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+        final SharedPreferences.Editor editor = prefs.edit();
+        for (final String key : prefs.getAll().keySet()) {
+            if (key.startsWith(PREF_PREFIX_SENT_PACKET)) {
+                editor.remove(key);
+            }
+        }
+        editor.apply();
     }
 
     private void writePacket(final TransactionBuilder builder, final A5Packet packet) {

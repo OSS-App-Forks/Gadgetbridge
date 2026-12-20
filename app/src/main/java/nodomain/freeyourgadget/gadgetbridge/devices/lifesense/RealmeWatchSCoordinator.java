@@ -143,6 +143,11 @@ public class RealmeWatchSCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     @Override
+    public boolean supportsWeather(@NonNull final GBDevice device) {
+        return true;
+    }
+
+    @Override
     public boolean supportsMusicInfo(@NonNull final GBDevice device) {
         return true;
     }
@@ -153,6 +158,7 @@ public class RealmeWatchSCoordinator extends AbstractBLEDeviceCoordinator {
                 R.xml.devicesettings_timeformat,
                 R.xml.devicesettings_language_generic,
                 R.xml.devicesettings_find_phone,
+                R.xml.devicesettings_camera_remote,
         };
     }
 

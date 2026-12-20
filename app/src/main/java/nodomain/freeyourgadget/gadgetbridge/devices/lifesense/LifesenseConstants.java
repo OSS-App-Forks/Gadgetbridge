@@ -35,6 +35,10 @@ public final class LifesenseConstants {
     public static final UUID UUID_CHARACTERISTIC_ANCS_TEXT_WRITE = UUID.fromString("0000fcc6-0000-1000-8000-00805f9b34fb");
     public static final UUID UUID_CHARACTERISTIC_ANCS_TEXT_INDICATE = UUID.fromString("0000fcc7-0000-1000-8000-00805f9b34fb");
     public static final UUID UUID_CHARACTERISTIC_ANCS_TEXT_READ = UUID.fromString("0000fcc8-0000-1000-8000-00805f9b34fb");
+    public static final UUID UUID_CHARACTERISTIC_ANCS_IMAGE_WRITE = UUID.fromString("0000fcc9-0000-1000-8000-00805f9b34fb");
+    public static final UUID UUID_CHARACTERISTIC_ANCS_IMAGE_INDICATE = UUID.fromString("0000fcca-0000-1000-8000-00805f9b34fb");
+    /** Image capabilities: {@code [flag][width:2][height:2][color][algorithm][size:4][languages:4]} */
+    public static final UUID UUID_CHARACTERISTIC_ANCS_IMAGE_INFO = UUID.fromString("0000fccb-0000-1000-8000-00805f9b34fb");
 
     /** Command version prefix of every A5 payload. */
     public static final byte[] COMMAND_VERSION = new byte[]{(byte) 0xaa, 0x01};
@@ -62,8 +66,10 @@ public final class LifesenseConstants {
     public static final byte CMD_TIME_FORMAT = 0x79;
     public static final byte CMD_ALARMS = (byte) 0xa3;
     public static final byte CMD_GOAL = (byte) 0xa5;
+    public static final byte CMD_WEATHER = (byte) 0xa6;
     public static final byte CMD_STATUS_CONTROL = (byte) 0xa9;
     public static final byte CMD_LANGUAGE = (byte) 0xaa;
+    public static final byte CMD_CAMERA_MODE = (byte) 0xb2;
     public static final byte CMD_USER_INFO = (byte) 0xb5;
     public static final byte CMD_REMOTE_CONTROL = (byte) 0xc0;
     public static final byte CMD_MUSIC_INFO = (byte) 0xf2;
@@ -74,6 +80,7 @@ public final class LifesenseConstants {
     public static final int ALARM_STATE_REMOVE = 0x80;
 
     // Items of CMD_CONFIG
+    public static final byte CONFIG_TEMPERATURE_UNIT = 0x01;
     public static final byte CONFIG_TIME = 0x0b;
     public static final byte CONFIG_SPO2_MONITOR = 0x20;
     public static final byte CONFIG_PHONE_POSITION = 0x32;
@@ -95,6 +102,7 @@ public final class LifesenseConstants {
     public static final int REMOTE_VOLUME_UP = 8;
     public static final int REMOTE_VOLUME_DOWN = 9;
     public static final int REMOTE_FIND_PHONE_STOP = 10;
+    public static final int REMOTE_WEATHER_REQUEST = 12;
 
     // Data sent by the watch after a CMD_DATA_QUERY, followed by CMD_UPLOAD_DONE
     public static final byte CMD_HEART_RATE = 0x53;

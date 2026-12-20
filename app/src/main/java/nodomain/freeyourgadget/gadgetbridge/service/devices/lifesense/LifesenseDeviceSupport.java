@@ -65,6 +65,9 @@ import nodomain.freeyourgadget.gadgetbridge.model.DistanceUnit;
 import nodomain.freeyourgadget.gadgetbridge.model.MusicSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.MusicStateSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
+import nodomain.freeyourgadget.gadgetbridge.model.TemperatureUnit;
+import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec;
+import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.AbstractBTLESingleDeviceSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.GattService;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
@@ -82,6 +85,9 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
     private final MusicSpec musicSpec = new MusicSpec();
     private final MusicStateSpec musicStateSpec = new MusicStateSpec();
     private LifesenseDataSync dataSync;
+    /** Image waiting for the watch to request its content. */
+    private LifesenseImageCodec.Image pendingWeatherImage;
+    private int pendingImageWriteSize;
 
     public LifesenseDeviceSupport() {
         super(LOG);
@@ -148,6 +154,10 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
             handleAncsResponse(value);
             return true;
         }
+        if (UUID_CHARACTERISTIC_ANCS_IMAGE_INDICATE.equals(characteristic.getUuid())) {
+            handleImageResponse(value);
+            return true;
+        }
 
         final A5Packet.Reassembler reassembler;
         if (UUID_CHARACTERISTIC_A5_LOGIN.equals(characteristic.getUuid())) {
@@ -191,7 +201,17 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
             handleBatteryInfo(value);
             return true;
         }
+        if (UUID_CHARACTERISTIC_ANCS_IMAGE_INFO.equals(characteristic.getUuid())) {
+            handleImageInfo(value);
+            return true;
+        }
         return false;
+    }
+
+    @Override
+    public void onMtuChanged(final BluetoothGatt gatt, final int mtu, final int status) {
+        super.onMtuChanged(gatt, mtu, status);
+        LOG.info("MTU changed to {}, status {}", mtu, status);
     }
 
     private void handleLoginRequest(final A5Packet packet) {
@@ -213,6 +233,7 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
             buf.put((byte) 0x02); // phone platform: Android
             writePacket(builder, new A5Packet(packet.getSerial(), AUTH_RESULT_OK, buf.array()));
             builder.notify(UUID_CHARACTERISTIC_ANCS_TEXT_INDICATE, true);
+            builder.notify(UUID_CHARACTERISTIC_ANCS_IMAGE_INDICATE, true);
         }
         builder.queue();
     }
@@ -357,7 +378,10 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         writePacket(builder, encodeLanguage());
         // Automatic SpO2 measurements are never recorded, so keep it off like the official app
         writePacket(builder, encodeConfigItem(CONFIG_SPO2_MONITOR, (byte) 0));
+        writePacket(builder, encodeCameraMode());
+        writePacket(builder, encodeTemperatureUnit());
         builder.queue();
+        onSendWeather();
     }
 
     private void handleBatteryInfo(final byte[] value) {
@@ -419,6 +443,9 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
                 return;
             case REMOTE_VOLUME_DOWN:
                 sendMusicControl(GBDeviceEventMusicControl.Event.VOLUMEDOWN);
+                return;
+            case REMOTE_WEATHER_REQUEST:
+                onSendWeather();
                 return;
         }
         LOG.warn("Unhandled remote control command {}", code);
@@ -640,6 +667,136 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     @Override
+    public void onSendWeather() {
+        final WeatherSpec weather = Weather.getWeatherSpec();
+        if (weather == null) {
+            LOG.warn("No weather to send");
+            return;
+        }
+        // [updateUtc:4][days] { [type][max][min][aqi:2] }
+        final ByteBuffer buf = ByteBuffer.allocate(5 + 3 * 5);
+        buf.putInt(weather.getTimestamp());
+        buf.put((byte) 3);
+        // Without sunrise and sunset, WeatherSpec would treat it as polar night
+        final boolean night = weather.getSunRise() != 0 && weather.getSunSet() != 0 && weather.isCurrentTimeNight();
+        putWeatherDay(buf, weatherType(weather.getCurrentConditionCode(), night), weather.getTodayMaxTemp(), weather.getTodayMinTemp());
+        for (int i = 0; i < 2; i++) {
+            if (i < weather.getForecasts().size()) {
+                final WeatherSpec.Daily day = weather.getForecasts().get(i);
+                putWeatherDay(buf, weatherType(day.getConditionCode(), false), day.getMaxTemp(), day.getMinTemp());
+            } else {
+                buf.put((byte) 0xff).put((byte) 0).put((byte) 0).putShort((short) 0);
+            }
+        }
+        sendPacket("weather", new A5Packet(SERIAL_PHONE, CMD_WEATHER, buf.array()));
+        sendWeatherCity(weather.getLocation(), getMTU() - 3);
+    }
+
+    /** The watch only shows the city of the weather as an image. */
+    private void sendWeatherCity(final String city, final int writeSize) {
+        if (StringUtils.isBlank(city)) {
+            return;
+        }
+        final LifesenseImageCodec.Image image = LifesenseImageCodec.renderWeatherText(city);
+        if (image == null) {
+            return;
+        }
+        LOG.debug("Sending weather city {} as {}x{} image, {} bytes per write", city, image.width, image.height, writeSize);
+        pendingWeatherImage = image;
+        pendingImageWriteSize = writeSize;
+        final TransactionBuilder builder = createTransactionBuilder("weather city summary");
+        writeImage(builder, LifesenseImageCodec.encodeWeatherSummary(image), writeSize);
+        builder.queue();
+    }
+
+    /** {@code [flag][width:2][height:2][color][algorithm][size:4][languages:4]} */
+    private void handleImageInfo(final byte[] value) {
+        if (value.length < 11) {
+            LOG.warn("Image info too short: {}", GB.hexdump(value));
+            return;
+        }
+        final ByteBuffer buf = ByteBuffer.wrap(value);
+        LOG.info("Image info: flag={} width={} height={} color={} algorithm={} size={} languages={} ({})",
+                buf.get() & 0xff, buf.getShort() & 0xffff, buf.getShort() & 0xffff, buf.get() & 0xff, buf.get() & 0xff,
+                buf.getInt(), buf.remaining() >= 4 ? Integer.toHexString(buf.getInt()) : "-", GB.hexdump(value));
+    }
+
+    /** {@code [idx][len:2][cmd][image content][status]}, status 2: unsupported */
+    private void handleImageResponse(final byte[] value) {
+        LOG.debug("Image response: {}", GB.hexdump(value));
+        if (value.length < 6) {
+            return;
+        }
+        final int cmd = value[3] & 0x7f;
+        final int status = value[5] & 0xff;
+        if (cmd != LifesenseImageCodec.IMAGE_CMD_WEATHER || pendingWeatherImage == null) {
+            return;
+        }
+        final LifesenseImageCodec.Image image = pendingWeatherImage;
+        pendingWeatherImage = null;
+        if (status == 2) {
+            LOG.warn("Watch does not support the weather city image");
+            return;
+        }
+        final TransactionBuilder builder = createTransactionBuilder("weather city image");
+        writeImage(builder, LifesenseImageCodec.encodeContent(LifesenseImageCodec.IMAGE_CMD_WEATHER, image), pendingImageWriteSize);
+        builder.queue();
+    }
+
+    private void writeImage(final TransactionBuilder builder, final byte[] message, final int writeSize) {
+        for (final byte[] write : LifesenseImageCodec.wrap(message, writeSize)) {
+            builder.write(UUID_CHARACTERISTIC_ANCS_IMAGE_WRITE, write);
+        }
+    }
+
+    private static void putWeatherDay(final ByteBuffer buf, final int type, final int maxKelvin, final int minKelvin) {
+        buf.put((byte) type);
+        buf.put((byte) (maxKelvin - 273));
+        buf.put((byte) (minKelvin - 273));
+        buf.putShort((short) 0); // air quality index
+    }
+
+    /** The watch has night icons for clear, fine cloudy and mostly cloudy. */
+    static int weatherType(final int code, final boolean night) {
+        final int type = weatherType(code);
+        if (night && (type == 0 || type == 3 || type == 5)) {
+            return type + 1;
+        }
+        return type;
+    }
+
+    /** Maps OpenWeatherMap condition codes to the weather types of the watch. */
+    static int weatherType(final int code) {
+        if (code >= 200 && code < 300) return 9; // thunder shower
+        if (code >= 300 && code < 400) return 11; // light rain
+        switch (code) {
+            case 500: return 11;
+            case 501: return 12;
+            case 502: return 13;
+            case 503: return 14;
+            case 504: return 15;
+            case 511: return 17; // rain and ice
+            case 600: return 20;
+            case 601: return 21;
+            case 602: return 22;
+            case 611: case 612: case 613: case 615: case 616: return 18; // rain and snow
+            case 620: case 621: case 622: return 19; // snow shower
+            case 701: case 741: return 28; // fog
+            case 711: case 721: return 29; // haze
+            case 731: case 761: case 762: return 24; // dust
+            case 751: return 25; // sand
+            case 771: return 31; // high wind
+            case 781: return 34; // tornado
+            case 800: return 0; // sunny (day), +1 for night
+            case 801: return 3; // fine cloudy (day), +1 for night
+            case 802: case 803: return 5; // mostly cloudy (day), +1 for night
+            case 804: return 7; // overcast
+        }
+        if (code >= 500 && code < 600) return 8; // shower
+        return 0xff;
+    }
+
+    @Override
     public void onSetMusicInfo(@NonNull final MusicSpec spec) {
         musicSpec.setArtist(spec.getArtist());
         musicSpec.setAlbum(spec.getAlbum());
@@ -697,6 +854,12 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
             case DeviceSettingsPreferenceConst.PREF_LANGUAGE:
                 packet = encodeLanguage();
                 break;
+            case DeviceSettingsPreferenceConst.PREF_CAMERA_REMOTE:
+                packet = encodeCameraMode();
+                break;
+            case SettingsActivity.PREF_UNIT_TEMPERATURE:
+                packet = encodeTemperatureUnit();
+                break;
             case SettingsActivity.PREF_UNIT_DISTANCE:
                 packet = encodeDistanceUnit();
                 break;
@@ -718,12 +881,18 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
 
     /**
      * Development helper, depending on the option: send a raw A5 command given as hex "cmd data..." ("hex"),
-     * bond ("bond") or clear the GATT cache ("refresh").
+     * bond ("bond"), clear the GATT cache ("refresh"), send a weather city image ("city", with an optional
+     * write size "chunk"), read the image capabilities ("imginfo") or request an MTU ("mtu").
      */
     @Override
     public void onTestNewFunction(@Nullable final Bundle options) {
         if (options == null) {
             LOG.warn("onTestNewFunction: no options");
+            return;
+        }
+        if (options.containsKey("city")) {
+            final int writeSize = options.containsKey("chunk") ? Integer.parseInt(options.getString("chunk")) : getMTU() - 3;
+            sendWeatherCity(options.getString("city"), writeSize);
             return;
         }
         final TransactionBuilder builder = createTransactionBuilder("test new function");
@@ -741,6 +910,10 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
                 }
                 return true;
             });
+        } else if (options.containsKey("imginfo")) {
+            builder.read(UUID_CHARACTERISTIC_ANCS_IMAGE_INFO);
+        } else if (options.containsKey("mtu")) {
+            builder.requestMtu(Integer.parseInt(options.getString("mtu")));
         } else {
             LOG.warn("onTestNewFunction: unknown options {}", options.keySet());
             return;
@@ -789,6 +962,11 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         return new A5Packet(SERIAL_PHONE, CMD_TIME_FORMAT, new byte[]{(byte) (is12h ? 1 : 0)});
     }
 
+    private A5Packet encodeTemperatureUnit() {
+        final boolean fahrenheit = GBApplication.getPrefs().getTemperatureUnit() == TemperatureUnit.FAHRENHEIT;
+        return encodeConfigItem(CONFIG_TEMPERATURE_UNIT, (byte) (fahrenheit ? 1 : 0));
+    }
+
     private A5Packet encodeDistanceUnit() {
         final boolean imperial = GBApplication.getPrefs().getDistanceUnit() == DistanceUnit.IMPERIAL;
         return new A5Packet(SERIAL_PHONE, CMD_DISTANCE_UNIT, new byte[]{(byte) (imperial ? 1 : 0)});
@@ -804,6 +982,16 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         final byte[] data = new byte[code.length + 5];
         System.arraycopy(code, 0, data, 0, code.length);
         return new A5Packet(SERIAL_PHONE, CMD_LANGUAGE, data);
+    }
+
+    /**
+     * In camera mode, the shutter of the watch sends volume down over its HID service (needs the bond),
+     * which camera apps use to take a picture.
+     */
+    private A5Packet encodeCameraMode() {
+        final boolean enabled = getDevicePrefs().getBoolean(DeviceSettingsPreferenceConst.PREF_CAMERA_REMOTE, false);
+        // [enabled][refresh = 1][reserved:4]
+        return new A5Packet(SERIAL_PHONE, CMD_CAMERA_MODE, new byte[]{(byte) (enabled ? 1 : 0), 1, 0, 0, 0, 0});
     }
 
     private byte[] encodeUserInfo() {

@@ -40,6 +40,7 @@ import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpec
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsScreen;
 import nodomain.freeyourgadget.gadgetbridge.capabilities.HeartRateCapability;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLEDeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.CmfHeartRateRestingSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfSpo2SampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.CmfStressSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.InstallHandler;
@@ -55,6 +56,7 @@ import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivitySample;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivitySummaryParser;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivityTrackProvider;
+import nodomain.freeyourgadget.gadgetbridge.model.HeartRateSample;
 import nodomain.freeyourgadget.gadgetbridge.model.Spo2Sample;
 import nodomain.freeyourgadget.gadgetbridge.model.StressSample;
 import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport;
@@ -159,6 +161,11 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
         // 60-79 = medium
         // 80-99 = high
         return new int[]{1, 30, 60, 80};
+    }
+
+    @Override
+    public TimeSampleProvider<? extends HeartRateSample> getHeartRateRestingSampleProvider(final GBDevice device, final DaoSession session) {
+        return new CmfHeartRateRestingSampleProvider(device, session);
     }
 
     @Override
@@ -269,6 +276,11 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     @Override
+    public boolean supportsHeartRateRestingMeasurement(@NonNull final GBDevice device) {
+        return true;
+    }
+
+    @Override
     public boolean supportsManualHeartRateMeasurement(@NonNull final GBDevice device) {
         return false;
     }
@@ -361,6 +373,14 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     public boolean supportsSunriseSunset() {
+        return false;
+    }
+
+    /**
+     * Whether goals are sent as the 27-byte payload used by the Nothing X app,
+     * instead of the 10-byte payload of the original Watch Pro.
+     */
+    public boolean supportsExtendedGoals() {
         return false;
     }
 

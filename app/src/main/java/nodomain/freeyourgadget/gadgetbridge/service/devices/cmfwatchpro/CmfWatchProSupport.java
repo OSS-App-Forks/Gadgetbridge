@@ -139,6 +139,11 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
     protected TransactionBuilder initializeDevice(final TransactionBuilder builder) {
         builder.setDeviceState(GBDevice.State.INITIALIZING);
 
+        // Like the official app. Without it, every encrypted frame exceeds the default MTU and
+        // goes out as a long write, which the watch does not always handle - eg. contacts end
+        // up being stored from a stale buffer
+        builder.requestMtu(247);
+
         final BluetoothGattCharacteristic btCharacteristicCommandRead = getCharacteristic(UUID_CHARACTERISTIC_CMF_COMMAND_READ);
         if (btCharacteristicCommandRead == null) {
             LOG.warn("Characteristic command read is null, will attempt to reconnect");
@@ -399,6 +404,7 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
                 //sendCommand(phase2builder, CmfCommand.ALARMS_GET);
                 //sendCommand(phase2builder, CmfCommand.CALL_REMINDER_REQUEST, 0x00);
                 preferences.setGoals(phase2builder);
+                preferences.setUserInfo(phase2builder);
                 preferences.setMeasurementSystem(phase2builder);
                 preferences.setLanguage(phase2builder);
                 preferences.setTimeFormat(phase2builder);
@@ -413,6 +419,10 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
                 // TODO premature to mark as initialized?
                 phase2builder.setDeviceState(GBDevice.State.INITIALIZED);
                 phase2builder.queue();
+                return;
+            case CONTACTS_SET:
+                // Reply to CONTACTS_GET: 57 bytes per contact (32 name, 25 number)
+                LOG.debug("Got {} contacts from watch: {}", payload.length / 57, GB.hexdump(payload));
                 return;
             case BATTERY:
                 final int battery = payload[0] & 0xff;
@@ -640,6 +650,15 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
 
     @Override
     public void onSetContacts(final ArrayList<? extends Contact> contacts) {
+        if (contacts.isEmpty()) {
+            // The official app sends a single zero byte to clear all contacts
+            final TransactionBuilder builder = createTransactionBuilder("clear contacts");
+            sendCommand(builder, CmfCommand.CONTACTS_SET, (byte) 0x00);
+            sendCommand(builder, CmfCommand.CONTACTS_GET, (byte) 0x00);
+            builder.queue();
+            return;
+        }
+
         final ByteBuffer buf = ByteBuffer.allocate(57 * contacts.size()).order(ByteOrder.BIG_ENDIAN);
 
         for (final Contact contact : contacts) {
@@ -652,7 +671,11 @@ public class CmfWatchProSupport extends AbstractBTLESingleDeviceSupport implemen
             buf.put(new byte[25 - numberBytes.length]);
         }
 
-        sendCommand("set contacts", CmfCommand.CONTACTS_SET, ArrayUtils.subarray(buf.array(), 0, buf.position()));
+        final TransactionBuilder builder = createTransactionBuilder("set contacts");
+        sendCommand(builder, CmfCommand.CONTACTS_SET, ArrayUtils.subarray(buf.array(), 0, buf.position()));
+        // The official app always reads the contacts back after setting them
+        sendCommand(builder, CmfCommand.CONTACTS_GET, (byte) 0x00);
+        builder.queue();
     }
 
     @Override

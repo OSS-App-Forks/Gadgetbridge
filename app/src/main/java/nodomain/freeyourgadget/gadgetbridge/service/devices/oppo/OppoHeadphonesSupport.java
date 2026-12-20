@@ -23,6 +23,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Handler;
+import android.util.Pair;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -63,6 +64,7 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.AncCon
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.AncConfigValue;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.EarbudsStatusSide;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.EarbudsStatusValue;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.EqualizerPreset;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.MiscConfigType;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.MultipointDeviceAction;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.OppoCommand;
@@ -73,6 +75,7 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.TouchC
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.TouchConfigValue;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.modules.AncConfigModule;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.modules.EarbudsStatusModule;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.modules.EqualizerModule;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.modules.FirmwareVersionModule;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.modules.MiscConfigModule;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.modules.MultipointDevicesModule;
@@ -141,6 +144,7 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
     private Map<EarbudsStatusSide, EarbudsStatusValue> earbudsStatus = new HashMap<>();
     private OppoMessage pendingMessage = null;
     private int timeoutRetries = 0;
+    private int customEqId = -1;
 
     public OppoHeadphonesSupport() {
         super(LOG, MAX_MTU);
@@ -172,9 +176,19 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
         pendingMessage = null;
         timeoutRetries = 0;
         seqNum = 0;
+        customEqId = -1;
 
         batteryReq();
         queueCommand(getMiscConfigModule().encodeReq(getMiscSupports()));
+        if (getCoordinator().supportsVolumeEnhancer(getDevice())) {
+            queueCommand(OppoCommand.VOLUME_ENHANCER_REQ, new byte[0]);
+        }
+        if (!getCoordinator().customEqualizerBands(getDevice()).isEmpty()) {
+            queueCommand(getEqualizerModule().encodeCustomReq());
+        }
+        if (!getCoordinator().equalizerPresets(getDevice()).isEmpty()) {
+            queueCommand(getEqualizerModule().encodeReq());
+        }
         queueCommand(getStatusModule().encodeReq());
         queueCommand(getAncConfigModule().encodeReq(getAncSupports()));
         touchConfigReq();
@@ -195,6 +209,14 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
             supports.add(MiscConfigType.GAME_MODE);
         if (getCoordinator().supportsFindPhone(getDevice()))
             supports.add(MiscConfigType.FIND_PHONE);
+        if (getCoordinator().supportsInEarDetection(getDevice()))
+            supports.add(MiscConfigType.IN_EAR_DETECTION);
+        if (getCoordinator().supportsAutoAnswer(getDevice()))
+            supports.add(MiscConfigType.AUTO_ANSWER);
+        if (getCoordinator().supportsSpatialAudio(getDevice()))
+            supports.add(MiscConfigType.SPATIAL_AUDIO);
+        if (getCoordinator().supportsDynamicBass(getDevice()))
+            supports.add(MiscConfigType.DYNAMIC_BASS);
         return supports;
     }
 
@@ -293,7 +315,7 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
         try {
             handleCommand(command, payload);
             if (pendingMessage != null) {
-                sendNext = (pendingMessage.command().getCode() | CMD_MASK_RESPONSE) == command.getCode();
+                sendNext = isResponseTo(pendingMessage.command(), command);
             } else {
                 sendNext = false;
             }
@@ -307,10 +329,24 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
         }
     }
 
+    private static boolean isResponseTo(final OppoCommand request, final OppoCommand response) {
+        if (request == OppoCommand.EQ_PRESET_SET) {
+            // the earbuds ack an EQ preset change with the EQ preset query response
+            return response == OppoCommand.EQ_PRESET_RET;
+        }
+        return (request.getCode() | CMD_MASK_RESPONSE) == response.getCode();
+    }
+
     @Override
     public void onSendConfiguration(String config) {
         if (config.startsWith(OppoHeadphonesPreferences.TOUCH_PREFIX)) {
             touchConfigSet(config);
+            return;
+        }
+        if (config.startsWith(OppoHeadphonesPreferences.CUSTOM_EQ_BAND_PREFIX)) {
+            if (getSelectedEqPreset() == EqualizerPreset.CUSTOM) {
+                customEqSet();
+            }
             return;
         }
 
@@ -326,6 +362,24 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
             case OppoHeadphonesPreferences.FIND_PHONE -> {
                 final boolean isEnabled = getDevicePrefs().getBoolean(OppoHeadphonesPreferences.FIND_PHONE, false);
                 queueCommand(getMiscConfigModule().encodeSet(MiscConfigType.FIND_PHONE, isEnabled));
+            }
+            case OppoHeadphonesPreferences.IN_EAR_DETECTION -> miscConfigSet(MiscConfigType.IN_EAR_DETECTION, config);
+            case OppoHeadphonesPreferences.AUTO_ANSWER -> miscConfigSet(MiscConfigType.AUTO_ANSWER, config);
+            case OppoHeadphonesPreferences.SPATIAL_AUDIO -> miscConfigSet(MiscConfigType.SPATIAL_AUDIO, config);
+            case OppoHeadphonesPreferences.DYNAMIC_BASS -> miscConfigSet(MiscConfigType.DYNAMIC_BASS, config);
+            case OppoHeadphonesPreferences.VOLUME_ENHANCER -> {
+                final boolean isEnabled = getDevicePrefs().getBoolean(config, false);
+                queueCommand(OppoCommand.VOLUME_ENHANCER_SET, new byte[]{(byte) (isEnabled ? 0x01 : 0x00)});
+            }
+            case OppoHeadphonesPreferences.EQ_PRESET -> {
+                final EqualizerPreset preset = getSelectedEqPreset();
+                if (preset == null) {
+                    LOG.warn("Unknown EQ preset");
+                } else if (preset == EqualizerPreset.CUSTOM) {
+                    customEqSet();
+                } else {
+                    queueCommand(getEqualizerModule().encodeSetPreset(preset));
+                }
             }
             case OppoHeadphonesPreferences.ANC_SELECTOR,
                  OppoHeadphonesPreferences.ANC_LEVEL_SELECTOR -> {
@@ -383,7 +437,7 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
         final ByteBuffer buf = ByteBuffer.wrap(payload);
         switch (command) {
             case SUBSCRIPTION_ACK, TOUCH_CONFIG_ACK, MISC_CONFIG_ACK, ANC_CONFIG_ACK,
-                 FIND_DEVICE_ACK,
+                 FIND_DEVICE_ACK, VOLUME_ENHANCER_ACK,
                  MULTIPOINT_DEVICES_ACK -> {
                 final int zero = buf.get();
                 if (zero != 0) {
@@ -431,30 +485,33 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
                     break;
                 }
 
-                getMiscConfigModule()
-                    .decodeRet(payload)
-                    .forEach((type, value) -> {
-                        switch (type) {
-                            case LDAC -> {
-                                evaluateGBDeviceEvent(
-                                    new GBDeviceEventUpdatePreferences(
-                                        OppoHeadphonesPreferences.LDAC, value));
-                            }
-                            case MULTIPOINT -> {
-                                multipointReceiverStatus(value);
-                            }
-                            case GAME_MODE -> {
-                                evaluateGBDeviceEvent(
-                                    new GBDeviceEventUpdatePreferences(
-                                        OppoHeadphonesPreferences.GAME_MODE, value));
-                            }
-                            case FIND_PHONE -> {
-                                evaluateGBDeviceEvent(
-                                    new GBDeviceEventUpdatePreferences(
-                                        OppoHeadphonesPreferences.FIND_PHONE, value));
-                            }
-                        }
-                    });
+                handleMiscConfig(getMiscConfigModule().decodeRet(payload));
+            }
+            case MISC_CONFIG_NOTIFY -> {
+                handleMiscConfig(getMiscConfigModule().decodeNotify(payload));
+            }
+            case VOLUME_ENHANCER_RET -> {
+                if (payload.length < 2 || payload[0] != 0) {
+                    LOG.warn("Unexpected volume enhancer payload {}", GB.hexdump(payload));
+                    break;
+                }
+                evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences(
+                    OppoHeadphonesPreferences.VOLUME_ENHANCER, payload[1] == 1));
+            }
+            case EQ_PRESET_RET, EQ_PRESET_NOTIFY -> {
+                final Integer eqId = getEqualizerModule().decodePresetId(payload, command == OppoCommand.EQ_PRESET_RET);
+                if (eqId != null) {
+                    handleEqPreset(eqId);
+                }
+            }
+            case CUSTOM_EQ_RET, CUSTOM_EQ_NOTIFY -> {
+                handleCustomEqList(getEqualizerModule().decodeCustomList(payload, command == OppoCommand.CUSTOM_EQ_RET));
+            }
+            case CUSTOM_EQ_ACK -> {
+                if (payload.length >= 2 && payload[0] == 0) {
+                    customEqId = payload[1] & 0xff;
+                    LOG.debug("Custom EQ id = {}", customEqId);
+                }
             }
             case ANC_CONFIG_RET -> {
                 final int zero = buf.get();
@@ -479,6 +536,79 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
             default -> LOG.warn("Unhandled command {}", command);
         }
 
+    }
+
+    private void handleMiscConfig(final Map<MiscConfigType, Boolean> config) {
+        final GBDeviceEventUpdatePreferences event = new GBDeviceEventUpdatePreferences();
+        config.forEach((type, value) -> {
+            switch (type) {
+                case LDAC -> event.withPreference(OppoHeadphonesPreferences.LDAC, value);
+                case MULTIPOINT -> multipointReceiverStatus(value);
+                case GAME_MODE -> event.withPreference(OppoHeadphonesPreferences.GAME_MODE, value);
+                case FIND_PHONE -> event.withPreference(OppoHeadphonesPreferences.FIND_PHONE, value);
+                case IN_EAR_DETECTION -> event.withPreference(OppoHeadphonesPreferences.IN_EAR_DETECTION, value);
+                case AUTO_ANSWER -> event.withPreference(OppoHeadphonesPreferences.AUTO_ANSWER, value);
+                case SPATIAL_AUDIO -> event.withPreference(OppoHeadphonesPreferences.SPATIAL_AUDIO, value);
+                case DYNAMIC_BASS -> event.withPreference(OppoHeadphonesPreferences.DYNAMIC_BASS, value);
+            }
+        });
+        evaluateGBDeviceEvent(event);
+    }
+
+    private void miscConfigSet(final MiscConfigType type, final String prefKey) {
+        final boolean isEnabled = getDevicePrefs().getBoolean(prefKey, false);
+        queueCommand(getMiscConfigModule().encodeSet(type, isEnabled));
+    }
+
+    private EqualizerPreset getSelectedEqPreset() {
+        return EqualizerPreset.fromPrefId(getDevicePrefs().getString(OppoHeadphonesPreferences.EQ_PRESET, null));
+    }
+
+    private void handleEqPreset(final int eqId) {
+        // ids that are not a fixed preset belong to a custom equalizer
+        final EqualizerPreset fixedPreset = EqualizerPreset.fromCode(eqId);
+        final EqualizerPreset preset = fixedPreset != null ? fixedPreset : EqualizerPreset.CUSTOM;
+        LOG.debug("Got EQ id {} = {}", eqId, preset);
+        evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences(
+            OppoHeadphonesPreferences.EQ_PRESET, preset.getPrefId()));
+    }
+
+    private void handleCustomEqList(final List<EqualizerModule.CustomEqualizer> customEqs) {
+        if (customEqs.isEmpty()) {
+            customEqId = -1;
+            return;
+        }
+
+        final EqualizerModule.CustomEqualizer customEq = customEqs.get(0);
+        customEqId = customEq.id();
+        final GBDeviceEventUpdatePreferences event = new GBDeviceEventUpdatePreferences();
+        final List<Pair<Integer, Integer>> bands = getCoordinator().customEqualizerBands(getDevice());
+        for (int i = 0; i < bands.size(); i++) {
+            final Integer gain = customEq.gainsByFreq().get(bands.get(i).first);
+            if (gain != null) {
+                event.withPreference(OppoHeadphonesPreferences.getCustomEqBandKey(i), gain);
+            }
+        }
+        if (customEq.selected()) {
+            event.withPreference(OppoHeadphonesPreferences.EQ_PRESET, EqualizerPreset.CUSTOM.getPrefId());
+        }
+        evaluateGBDeviceEvent(event);
+    }
+
+    private void customEqSet() {
+        final List<Pair<Integer, Integer>> bands = getCoordinator().customEqualizerBands(getDevice());
+        final int[] freqs = new int[bands.size()];
+        final int[] gains = new int[bands.size()];
+        for (int i = 0; i < bands.size(); i++) {
+            freqs[i] = bands.get(i).first;
+            gains[i] = getDevicePrefs().getInt(OppoHeadphonesPreferences.getCustomEqBandKey(i), 0);
+        }
+        queueCommand(getEqualizerModule().encodeSetCustom(
+            customEqId,
+            OppoHeadphonesCoordinator.CUSTOM_EQ_MIN_DB,
+            OppoHeadphonesCoordinator.CUSTOM_EQ_MAX_DB,
+            freqs,
+            gains));
     }
 
     private void batteryReq() {
@@ -545,9 +675,13 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
             types.add(SubscriptionType.GAME_MODE);
         if (getCoordinator().supportsMultipoint(getDevice()))
             types.add(SubscriptionType.MULTIPOINT);
+        types.removeIf(type -> !getCoordinator().supportsSubscription(getDevice(), type));
+        if (types.isEmpty()) {
+            return;
+        }
 
         final ByteBuffer buf = ByteBuffer.allocate(1 + types.size());
-        buf.put((byte) 0x09);
+        buf.put((byte) types.size());
         for (SubscriptionType type : types) {
             buf.put((byte) type.getCode());
         }
@@ -788,6 +922,10 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
 
     protected AncConfigModule getAncConfigModule() {
         return new AncConfigModule(getContext(), getCoordinator().supportsAncLevel(getDevice()));
+    }
+
+    protected EqualizerModule getEqualizerModule() {
+        return new EqualizerModule(getContext());
     }
 
     protected EarbudsStatusModule getStatusModule() {

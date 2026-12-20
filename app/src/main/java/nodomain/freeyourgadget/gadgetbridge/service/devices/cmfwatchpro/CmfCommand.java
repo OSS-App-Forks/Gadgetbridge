@@ -83,6 +83,12 @@ public enum CmfCommand {
     MUSIC_BUTTON(0xffff, 0xa05d),
     MUSIC_INFO_ACK(0xffff, 0xa05c),
     MUSIC_INFO_SET(0xffff, 0x905c),
+    QUICK_REPLIES_REQUEST(0xffff, 0x9073),
+    QUICK_REPLIES_RESPONSE(0xffff, 0xa073),
+    QUICK_REPLY_ACK(0xffff, 0x906e),
+    QUICK_REPLY_SENT(0xffff, 0xa06e),
+    REMINDERS_REQUEST(0xffff, 0x9072),
+    REMINDERS_RESPONSE(0xffff, 0xa072),
     SERIAL_NUMBER_GET(0x00de, 0x0002),
     SERIAL_NUMBER_RET(0x00de, 0x0001),
     SLEEP_DATA(0x0058, 0x0001),
@@ -108,6 +114,8 @@ public enum CmfCommand {
     WORKOUT_GPS(0xffff, 0xa05a),
     WORKOUT_SUMMARY(0x0057, 0x0001),
     WORKOUT_SUMMARY_V3(0x0160, 0x0001),
+    WORLD_CLOCKS_REQUEST(0xffff, 0x9083),
+    WORLD_CLOCKS_RESPONSE(0xffff, 0xa083),
     ;
 
     private final int cmd1;

@@ -48,6 +48,11 @@ public class CmfWatchPro2Coordinator extends CmfWatchProCoordinator {
     }
 
     @Override
+    public boolean supportsWatchfaceSlots() {
+        return true;
+    }
+
+    @Override
     public boolean supportsExtendedGoals() {
         return true;
     }

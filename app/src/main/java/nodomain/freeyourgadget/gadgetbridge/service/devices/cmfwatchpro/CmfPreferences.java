@@ -17,6 +17,7 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.cmfwatchpro;
 
 import android.content.Context;
+import android.media.AudioManager;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +37,7 @@ import java.util.Map;
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.activities.SettingsActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
+import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventUpdatePreferences;
 import nodomain.freeyourgadget.gadgetbridge.devices.huami.HuamiConst;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivityUser;
 import nodomain.freeyourgadget.gadgetbridge.model.DistanceUnit;
@@ -91,6 +93,13 @@ public class CmfPreferences {
             case DeviceSettingsPreferenceConst.PREF_LIFTWRIST_NOSHED:
                 setDisplayOnLift(builder);
                 break;
+            case DeviceSettingsPreferenceConst.PREF_DO_NOT_DISTURB_BOOL:
+                setDoNotDisturb(builder);
+                break;
+            case DeviceSettingsPreferenceConst.PREF_DO_NOT_DISTURB_FOLLOW_PHONE:
+                final AudioManager audioManager = (AudioManager) mSupport.getContext().getSystemService(Context.AUDIO_SERVICE);
+                mSupport.onChangePhoneSilentMode(audioManager.getRingerMode());
+                break;
             case DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_LOW_THRESHOLD:
             case DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_HIGH_THRESHOLD:
             case DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_ACTIVE_HIGH_THRESHOLD:
@@ -124,6 +133,9 @@ public class CmfPreferences {
                 break;
             case DeviceSettingsPreferenceConst.PREF_BLUETOOTH_CALLS_ENABLED:
                 setCallReminders(builder);
+                break;
+            case DeviceSettingsPreferenceConst.PREF_WORKOUT_DETECTION_ALERT:
+                setWorkoutDetection(builder);
                 break;
             default:
                 LOG.warn("Unknown config changed: {}", config);
@@ -277,6 +289,31 @@ public class CmfPreferences {
         mSupport.sendCommand(builder, CmfCommand.WAKE_ON_WRIST_RAISE, (byte) (enabled ? 0x01 : 0x00));
     }
 
+    protected void setDoNotDisturb(final TransactionBuilder builder) {
+        final boolean enabled = mSupport.getDevicePrefs().getBoolean(DeviceSettingsPreferenceConst.PREF_DO_NOT_DISTURB_BOOL, false);
+
+        LOG.debug("Set DND = {}", enabled);
+
+        mSupport.sendCommand(builder, CmfCommand.DO_NOT_DISTURB, (byte) (enabled ? 0x01 : 0x00));
+    }
+
+    /**
+     * Request the settings that can also be changed on the watch, instead of overwriting them.
+     * The replies update the preferences, see {@link #onCommand}.
+     */
+    protected void requestSettings(final TransactionBuilder builder) {
+        mSupport.sendCommand(builder, CmfCommand.DO_NOT_DISTURB_GET, (byte) 0x00);
+        mSupport.sendCommand(builder, CmfCommand.WAKE_ON_WRIST_RAISE_GET, (byte) 0x00);
+        mSupport.sendCommand(builder, CmfCommand.HEART_MONITORING_ENABLED_GET, (byte) 0x01);
+        mSupport.sendCommand(builder, CmfCommand.HEART_MONITORING_ENABLED_GET, (byte) 0x02);
+        mSupport.sendCommand(builder, CmfCommand.HEART_MONITORING_ENABLED_GET, (byte) 0x04);
+        mSupport.sendCommand(builder, CmfCommand.HEART_MONITORING_ALERTS, (byte) 0x00);
+        mSupport.sendCommand(builder, CmfCommand.STANDING_REMINDER_GET, (byte) 0x00);
+        mSupport.sendCommand(builder, CmfCommand.WATER_REMINDER_GET, (byte) 0x00);
+        mSupport.sendCommand(builder, CmfCommand.CALL_REMINDER_REQUEST, (byte) 0x00);
+        mSupport.sendCommand(builder, CmfCommand.WORKOUT_DETECTION_REQUEST, (byte) 0x00);
+    }
+
     protected void setHeartAlerts(final TransactionBuilder builder) {
         final Prefs prefs = mSupport.getDevicePrefs();
 
@@ -401,6 +438,14 @@ public class CmfPreferences {
         mSupport.sendCommand(builder, CmfCommand.CALL_REMINDER_REQUEST, new byte[]{0x01, (byte) (enabled ? 0x01 : 0x00)});
     }
 
+    protected void setWorkoutDetection(final TransactionBuilder builder) {
+        final boolean enabled = mSupport.getDevicePrefs().getBoolean(DeviceSettingsPreferenceConst.PREF_WORKOUT_DETECTION_ALERT, false);
+
+        LOG.debug("Set workout detection = {}", enabled);
+
+        mSupport.sendCommand(builder, CmfCommand.WORKOUT_DETECTION_REQUEST, new byte[]{0x01, (byte) (enabled ? 0x01 : 0x00)});
+    }
+
     protected void setActivityTypes(final TransactionBuilder builder) {
         final Prefs prefs = mSupport.getDevicePrefs();
         List<String> activityTypes = new ArrayList<>(prefs.getList(HuamiConst.PREF_WORKOUT_ACTIVITY_TYPES_SORTABLE, Collections.emptyList()));
@@ -427,7 +472,85 @@ public class CmfPreferences {
 
     protected boolean onCommand(final CmfCommand cmd, final byte[] payload) {
         switch (cmd) {
+            case WAKE_ON_WRIST_RAISE:
+                if (payload.length >= 1) {
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_LIFTWRIST_NOSHED, payload[0] == 0x01);
+                }
+                return true;
+            case HEART_MONITORING_ENABLED_SET:
+                // type, enabled, 6 unknown bytes
+                if (payload.length >= 2) {
+                    final boolean enabled = payload[1] == 0x01;
+                    switch (payload[0]) {
+                        case 0x01:
+                            updatePreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_MEASUREMENT_INTERVAL, enabled ? "-1" : "0");
+                            break;
+                        case 0x02:
+                            updatePreference(DeviceSettingsPreferenceConst.PREF_SPO2_ALL_DAY_MONITORING, enabled);
+                            break;
+                        case 0x04:
+                            updatePreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_STRESS_MONITORING, enabled);
+                            break;
+                        default:
+                            LOG.warn("Unknown heart monitoring type {}", payload[0]);
+                    }
+                }
+                return true;
+            case STANDING_REMINDER_SET:
+                if (payload.length >= 11) {
+                    final ByteBuffer buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
+                    final boolean enabled = buf.get() == 0x01;
+                    final int threshold = buf.getShort();
+                    final int dndStart = buf.getInt();
+                    final int dndEnd = buf.getInt();
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_INACTIVITY_ENABLE, enabled);
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_INACTIVITY_THRESHOLD, String.valueOf(threshold));
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND, dndStart != 0 || dndEnd != 0);
+                    if (dndStart != 0 || dndEnd != 0) {
+                        updatePreference(DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_START, secondsToTime(dndStart));
+                        updatePreference(DeviceSettingsPreferenceConst.PREF_INACTIVITY_DND_END, secondsToTime(dndEnd));
+                    }
+                }
+                return true;
+            case WATER_REMINDER_SET:
+                if (payload.length >= 11) {
+                    final ByteBuffer buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
+                    final boolean enabled = buf.get() == 0x01;
+                    final int threshold = buf.getShort();
+                    final int dndStart = buf.getInt();
+                    final int dndEnd = buf.getInt();
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_HYDRATION_SWITCH, enabled);
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_HYDRATION_PERIOD, String.valueOf(threshold));
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND, dndStart != 0 || dndEnd != 0);
+                    if (dndStart != 0 || dndEnd != 0) {
+                        updatePreference(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_START, secondsToTime(dndStart));
+                        updatePreference(DeviceSettingsPreferenceConst.PREF_HYDRATION_DND_END, secondsToTime(dndEnd));
+                    }
+                }
+                return true;
+            case CALL_REMINDER_RESPONSE:
+                // 00 = set ok, 01 xx = current state
+                if (payload.length == 2 && payload[0] == 0x01) {
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_BLUETOOTH_CALLS_ENABLED, payload[1] == 0x01);
+                }
+                return true;
+            case DO_NOT_DISTURB:
+                // Current state, replied to DO_NOT_DISTURB_GET
+                if (payload.length >= 1) {
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_DO_NOT_DISTURB_BOOL, payload[0] == 0x01);
+                }
+                return true;
             case HEART_MONITORING_ALERTS_RESPONSE:
+                // 00 = set ok, 01 low high activeHigh spo2 ?? = current thresholds (255 = off)
+                if (payload.length >= 5 && payload[0] == 0x01) {
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_LOW_THRESHOLD, thresholdToString(payload[1]));
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_HIGH_THRESHOLD, thresholdToString(payload[2]));
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_ALERT_ACTIVE_HIGH_THRESHOLD, thresholdToString(payload[3]));
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_SPO2_LOW_ALERT_THRESHOLD, thresholdToString(payload[4]));
+                } else if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected {} {}", cmd, GB.hexdump(payload));
+                }
+                return true;
             case UNIT_LENGTH_RESPONSE:
             case UNIT_TEMPERATURE_RESPONSE:
                 // 00 = set ok
@@ -435,10 +558,32 @@ public class CmfPreferences {
                     LOG.warn("Unexpected {} {}", cmd, GB.hexdump(payload));
                 }
                 return true;
+            case WORKOUT_DETECTION_RESPONSE:
+                // 00 = set ok, 01 xx = current state
+                if (payload.length == 2 && payload[0] == 0x01) {
+                    updatePreference(DeviceSettingsPreferenceConst.PREF_WORKOUT_DETECTION_ALERT, payload[1] == 0x01);
+                } else if (payload.length != 1 || payload[0] != 0x00) {
+                    LOG.warn("Unexpected workout detection response {}", GB.hexdump(payload));
+                }
+                return true;
         }
 
         // TODO handle other preference replies from watch
         return false;
+    }
+
+    private void updatePreference(final String key, final Object value) {
+        LOG.debug("Got {} = {} from watch", key, value);
+        mSupport.evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences(key, value));
+    }
+
+    private static String secondsToTime(final int seconds) {
+        return String.format(Locale.ROOT, "%02d:%02d", seconds / 3600, (seconds % 3600) / 60);
+    }
+
+    private static String thresholdToString(final byte value) {
+        final int threshold = value & 0xff;
+        return String.valueOf(threshold == 0xff ? 0 : threshold);
     }
 
     private static final Map<String, String> LANGUAGES = new HashMap<>() {{

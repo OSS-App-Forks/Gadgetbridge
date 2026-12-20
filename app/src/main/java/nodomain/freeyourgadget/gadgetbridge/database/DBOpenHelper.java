@@ -33,6 +33,14 @@ public class DBOpenHelper extends DaoMaster.OpenHelper {
     }
 
     @Override
+    public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        if (!db.isReadOnly()) {
+            DaoMaster.createAllTables(db, true);
+        }
+    }
+
+    @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         DaoMaster.createAllTables(db, true);
         new SchemaMigration(updaterClassNamePrefix).onUpgrade(db, oldVersion, newVersion);

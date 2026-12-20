@@ -1,0 +1,98 @@
+/*  Copyright (C) 2026 Gadgetbridge contributors
+
+    This file is part of Gadgetbridge.
+
+    Gadgetbridge is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Gadgetbridge is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>. */
+package nodomain.freeyourgadget.gadgetbridge.devices.lifesense;
+
+import java.util.UUID;
+
+/**
+ * Constants for the Lifesense "A5" protocol, used by the realme Watch S and other
+ * Lifesense-made wearables.
+ */
+public final class LifesenseConstants {
+    public static final UUID UUID_SERVICE_A5 = UUID.fromString("0000a500-0000-1000-8000-00805f9b34fb");
+    /** Watch to phone, indications. Only used for the login request. */
+    public static final UUID UUID_CHARACTERISTIC_A5_LOGIN = UUID.fromString("0000a501-0000-1000-8000-00805f9b34fb");
+    /** Phone to watch, write with response. */
+    public static final UUID UUID_CHARACTERISTIC_A5_WRITE = UUID.fromString("0000a502-0000-1000-8000-00805f9b34fb");
+    /** Watch to phone, notifications. Everything except the login request. */
+    public static final UUID UUID_CHARACTERISTIC_A5_DATA = UUID.fromString("0000a503-0000-1000-8000-00805f9b34fb");
+
+    public static final UUID UUID_SERVICE_ANCS = UUID.fromString("0000fcc0-0000-1000-8000-00805f9b34fb");
+    public static final UUID UUID_CHARACTERISTIC_ANCS_TEXT_WRITE = UUID.fromString("0000fcc6-0000-1000-8000-00805f9b34fb");
+    public static final UUID UUID_CHARACTERISTIC_ANCS_TEXT_INDICATE = UUID.fromString("0000fcc7-0000-1000-8000-00805f9b34fb");
+    public static final UUID UUID_CHARACTERISTIC_ANCS_TEXT_READ = UUID.fromString("0000fcc8-0000-1000-8000-00805f9b34fb");
+
+    /** Command version prefix of every A5 payload. */
+    public static final byte[] COMMAND_VERSION = new byte[]{(byte) 0xaa, 0x01};
+
+    /** Packet serial used by the phone for packets it initiates. */
+    public static final int SERIAL_PHONE = 0x8000;
+
+    // Login request "bond state" (last byte of the login request)
+    public static final int LOGIN_STATE_BOUND = 3;
+    public static final int LOGIN_STATE_UNBOUND = 4;
+
+    /** Auth response to an unbound watch: start pairing with a random code that the phone confirms itself. */
+    public static final byte PAIR_MODE_RANDOM_CODE = 0x05;
+    /** Auth response to a bound watch: login accepted. */
+    public static final byte AUTH_RESULT_OK = 0x01;
+
+    public static final byte CMD_DEVICE_INFO = 0x50;
+    public static final byte CMD_PAIR_RANDOM_CODE = 0x7b;
+    public static final byte CMD_PAIR_CONFIRM = (byte) 0xe3;
+    public static final byte CMD_DISTANCE_UNIT = 0x78;
+    public static final byte CMD_TIME_FORMAT = 0x79;
+    public static final byte CMD_ALARMS = (byte) 0xa3;
+    public static final byte CMD_GOAL = (byte) 0xa5;
+    public static final byte CMD_STATUS_CONTROL = (byte) 0xa9;
+    public static final byte CMD_LANGUAGE = (byte) 0xaa;
+    public static final byte CMD_USER_INFO = (byte) 0xb5;
+    public static final byte CMD_REMOTE_CONTROL = (byte) 0xc0;
+    public static final byte CMD_MUSIC_INFO = (byte) 0xf2;
+    public static final byte CMD_CONFIG = (byte) 0xfb;
+
+    // Alarm states of CMD_ALARMS
+    public static final int ALARM_STATE_ENABLED = 0x01;
+    public static final int ALARM_STATE_REMOVE = 0x80;
+
+    // Items of CMD_CONFIG
+    public static final byte CONFIG_TIME = 0x0b;
+    public static final byte CONFIG_PHONE_POSITION = 0x32;
+
+    // States of CMD_STATUS_CONTROL
+    public static final byte STATUS_UNBIND = 2;
+    public static final byte STATUS_RESTART = 3;
+    public static final byte STATUS_FACTORY_RESET = 4;
+    public static final byte STATUS_FIND_DEVICE_START = 6;
+    public static final byte STATUS_FIND_DEVICE_STOP = 7;
+    public static final byte STATUS_FIND_PHONE_STOP = 8;
+
+    // Commands of CMD_REMOTE_CONTROL, sent by the watch
+    public static final int REMOTE_FIND_PHONE_START = 2;
+    public static final int REMOTE_PLAY = 4;
+    public static final int REMOTE_PAUSE = 5;
+    public static final int REMOTE_PREVIOUS = 6;
+    public static final int REMOTE_NEXT = 7;
+    public static final int REMOTE_VOLUME_UP = 8;
+    public static final int REMOTE_VOLUME_DOWN = 9;
+    public static final int REMOTE_FIND_PHONE_STOP = 10;
+
+    public static final byte ACK_OK = 0x01;
+
+    private LifesenseConstants() {
+    }
+}

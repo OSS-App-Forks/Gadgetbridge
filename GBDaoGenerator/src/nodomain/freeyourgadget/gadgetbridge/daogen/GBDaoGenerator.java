@@ -162,6 +162,7 @@ public class GBDaoGenerator {
         sampleProvidersToGenerate.add(addCmfSleepSessionSample(schema, user, device));
         sampleProvidersToGenerate.add(addCmfSleepStageSample(schema, user, device));
         sampleProvidersToGenerate.add(addCmfHeartRateSample(schema, user, device));
+        sampleProvidersToGenerate.add(addCmfHeartRateRestingSample(schema, user, device));
         sampleProvidersToGenerate.add(addCmfWorkoutGpsSample(schema, user, device));
         addPebbleHealthActivitySample(schema, user, device);
         addPebbleHealthActivityKindOverlay(schema, user, device);
@@ -876,6 +877,13 @@ public class GBDaoGenerator {
         addCommonTimeSampleProperties("AbstractHeartRateSample", heartRateSample, user, device);
         heartRateSample.addIntProperty(SAMPLE_HEART_RATE).notNull().codeBeforeGetter(OVERRIDE);
         return heartRateSample;
+    }
+
+    private static Entity addCmfHeartRateRestingSample(Schema schema, Entity user, Entity device) {
+        Entity heartRateRestingSample = addEntity(schema, "CmfHeartRateRestingSample");
+        addCommonTimeSampleProperties("AbstractHeartRateSample", heartRateRestingSample, user, device);
+        heartRateRestingSample.addIntProperty(SAMPLE_HEART_RATE).notNull().codeBeforeGetter(OVERRIDE);
+        return heartRateRestingSample;
     }
 
     private static Entity addCmfWorkoutGpsSample(Schema schema, Entity user, Entity device) {

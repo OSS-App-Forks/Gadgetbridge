@@ -376,6 +376,14 @@ public class CmfWatchProCoordinator extends AbstractBLEDeviceCoordinator {
         return false;
     }
 
+    /**
+     * Whether goals are sent as the 27-byte payload used by the Nothing X app,
+     * instead of the 10-byte payload of the original Watch Pro.
+     */
+    public boolean supportsExtendedGoals() {
+        return false;
+    }
+
     @Override
     public DeviceKind getDeviceKind(@NonNull final GBDevice device) {
         return DeviceKind.WATCH;

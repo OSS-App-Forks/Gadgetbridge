@@ -64,20 +64,51 @@ public final class LifesenseConstants {
     public static final byte CMD_DATA_QUERY = (byte) 0xf0;
     public static final byte CMD_DISTANCE_UNIT = 0x78;
     public static final byte CMD_TIME_FORMAT = 0x79;
+    public static final byte CMD_HEART_RATE_DETECT = 0x76;
+    /** {@code [enabled][minutes]} */
+    public static final byte CMD_HEART_RATE_INTERVAL = (byte) 0xf6;
+    /** {@code [00 x4][max][min][flags]}, flag bit 0: high alert, bit 1: low alert */
+    public static final byte CMD_HEART_RATE_ALERT = (byte) 0xa8;
     public static final byte CMD_ALARMS = (byte) 0xa3;
     public static final byte CMD_GOAL = (byte) 0xa5;
     public static final byte CMD_WEATHER = (byte) 0xa6;
     public static final byte CMD_STATUS_CONTROL = (byte) 0xa9;
     public static final byte CMD_LANGUAGE = (byte) 0xaa;
     public static final byte CMD_CAMERA_MODE = (byte) 0xb2;
+    /**
+     * The SDK's quiet mode, but the Watch S uses it for waking the screen on lifting the wrist:
+     * {@code [on][sh][sm][eh][em][functions:4][00:4]}. The watch's own toggle doesn't show the time window.
+     * Only sent when changed, as it would override that toggle.
+     */
+    public static final byte CMD_LIFT_WRIST = (byte) 0xb3;
     public static final byte CMD_USER_INFO = (byte) 0xb5;
     public static final byte CMD_REMOTE_CONTROL = (byte) 0xc0;
     public static final byte CMD_MUSIC_INFO = (byte) 0xf2;
+    /** Watch face list, sent by the watch after {@link #QUERY_DIAL_STYLE}: {@code [current][count][slot...]} */
+    public static final byte CMD_DIAL_STYLE = (byte) 0xb7;
+    /** Select the watch face: {@code [slot x6, zero padded][current]} */
+    public static final byte CMD_DIAL_SELECT = (byte) 0xf7;
+    /** Interval reminders: {@code [type][on][count] {19-byte item}} */
+    public static final byte CMD_REMINDER = (byte) 0xfe;
     public static final byte CMD_CONFIG = (byte) 0xfb;
 
     // Alarm states of CMD_ALARMS
     public static final int ALARM_STATE_ENABLED = 0x01;
     public static final int ALARM_STATE_REMOVE = 0x80;
+
+    /** Current watch face slot, and the slots the watch has (hex), as last reported by the watch */
+    public static final String PREF_WATCH_FACE = "lifesense_watch_face";
+    public static final String PREF_WATCH_FACE_SLOTS = "lifesense_watch_face_slots";
+
+    /** Weekday switches of the drink water reminder, Monday first */
+    public static final String[] PREF_HYDRATION_DAYS = new String[]{
+            "pref_hydration_mo", "pref_hydration_tu", "pref_hydration_we", "pref_hydration_th",
+            "pref_hydration_fr", "pref_hydration_sa", "pref_hydration_su",
+    };
+
+    // Types of CMD_REMINDER
+    public static final byte REMINDER_DRINK_WATER = 1;
+    public static final byte REMINDER_SEDENTARY = 4;
 
     // Items of CMD_CONFIG
     public static final byte CONFIG_TEMPERATURE_UNIT = 0x01;
@@ -120,6 +151,7 @@ public final class LifesenseConstants {
     public static final byte QUERY_STEP_RECORD = 0x08;
     public static final byte QUERY_HEART_RATE_RECORD = 0x09;
     public static final byte QUERY_CHARGE_RECORD = 0x0a;
+    public static final byte QUERY_DIAL_STYLE = 0x0c;
     public static final byte QUERY_DAY_STEP = (byte) 0x82;
     public static final byte QUERY_SPO2 = (byte) 0x84;
     public static final byte QUERY_SLEEP_REPORT = (byte) 0x86;

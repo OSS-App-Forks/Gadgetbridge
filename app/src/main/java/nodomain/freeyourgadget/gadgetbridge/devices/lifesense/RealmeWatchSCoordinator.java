@@ -19,9 +19,13 @@ package nodomain.freeyourgadget.gadgetbridge.devices.lifesense;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import nodomain.freeyourgadget.gadgetbridge.R;
+import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsCustomizer;
+import nodomain.freeyourgadget.gadgetbridge.capabilities.HeartRateCapability;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLEDeviceCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.LifesenseHeartRateRestingSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.LifesenseSpo2SampleProvider;
@@ -138,6 +142,18 @@ public class RealmeWatchSCoordinator extends AbstractBLEDeviceCoordinator {
     }
 
     @Override
+    public List<HeartRateCapability.MeasurementInterval> getHeartRateMeasurementIntervals() {
+        // The choices of the official app
+        return Arrays.asList(
+                HeartRateCapability.MeasurementInterval.OFF,
+                HeartRateCapability.MeasurementInterval.MINUTES_5,
+                HeartRateCapability.MeasurementInterval.MINUTES_10,
+                HeartRateCapability.MeasurementInterval.MINUTES_20,
+                HeartRateCapability.MeasurementInterval.MINUTES_30
+        );
+    }
+
+    @Override
     public boolean supportsAlarmTitle(@NonNull final GBDevice device) {
         return true;
     }
@@ -155,11 +171,22 @@ public class RealmeWatchSCoordinator extends AbstractBLEDeviceCoordinator {
     @Override
     public int[] getSupportedDeviceSpecificSettings(@NonNull final GBDevice device) {
         return new int[]{
+                R.xml.devicesettings_lifesense_watchface,
                 R.xml.devicesettings_timeformat,
                 R.xml.devicesettings_language_generic,
+                R.xml.devicesettings_heartrate_interval,
+                R.xml.devicesettings_heartrate_alerts,
+                R.xml.devicesettings_inactivity_dnd,
+                R.xml.devicesettings_hydration_reminder_period_sheduled,
+                R.xml.devicesettings_liftwrist_display,
                 R.xml.devicesettings_find_phone,
                 R.xml.devicesettings_camera_remote,
         };
+    }
+
+    @Override
+    public DeviceSpecificSettingsCustomizer getDeviceSpecificSettingsCustomizer(final GBDevice device) {
+        return new LifesenseSettingsCustomizer();
     }
 
     @Override

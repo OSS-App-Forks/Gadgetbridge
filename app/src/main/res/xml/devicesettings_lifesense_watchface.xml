@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <!-- The entries are the faces the watch reports, set by LifesenseSettingsCustomizer -->
+    <ListPreference
+        android:icon="@drawable/ic_widgets"
+        android:key="lifesense_watch_face"
+        app:useSimpleSummaryProvider="true"
+        android:title="@string/pref_watch_face" />
+</androidx.preference.PreferenceScreen>

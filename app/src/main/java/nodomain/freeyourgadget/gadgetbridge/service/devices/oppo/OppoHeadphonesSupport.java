@@ -545,9 +545,13 @@ public class OppoHeadphonesSupport extends AbstractHeadphoneBTBRDeviceSupport {
             types.add(SubscriptionType.GAME_MODE);
         if (getCoordinator().supportsMultipoint(getDevice()))
             types.add(SubscriptionType.MULTIPOINT);
+        types.removeIf(type -> !getCoordinator().supportsSubscription(getDevice(), type));
+        if (types.isEmpty()) {
+            return;
+        }
 
         final ByteBuffer buf = ByteBuffer.allocate(1 + types.size());
-        buf.put((byte) 0x09);
+        buf.put((byte) types.size());
         for (SubscriptionType type : types) {
             buf.put((byte) type.getCode());
         }

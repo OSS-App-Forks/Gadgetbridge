@@ -45,6 +45,7 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.OppoUuid
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.AncConfigValue
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.EarbudsStatusSide
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.EarbudsStatusValue
+import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.SubscriptionType
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.TouchConfigSide
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.TouchConfigType
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oppo.commands.TouchConfigValue
@@ -240,4 +241,7 @@ abstract class OppoHeadphonesCoordinator : AbstractBLClassicDeviceCoordinator() 
     override fun supportsPhoneCalls(device: GBDevice): Boolean = true
 
     override fun supportsCallControl(device: GBDevice): Boolean = true
+
+    /** Whether to subscribe to this event type. */
+    open fun supportsSubscription(device: GBDevice, type: SubscriptionType): Boolean = true
 }

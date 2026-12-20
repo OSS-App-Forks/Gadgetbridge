@@ -1132,10 +1132,13 @@
     <string name="firmware_update_progress">Upload is in progress\n%1$d%% at %2$.2fkbps (average %3$.2fkbps)\nPart %4$d of %5$d</string>
     <string name="uploading_resources">Uploading resources…</string>
     <string name="updating_firmware">Flashing firmware…</string>
+    <string name="uploading_agps">Uploading AGPS…</string>
     <string name="cmf_watchface_list_unknown">The watchface list was not received from the watch yet, try again</string>
     <string name="cmf_watchface_no_free_slot">The watch is full, delete a watchface on the watch first</string>
     <string name="cmf_watchface_delete_on_watch">Watchfaces can only be deleted on the watch</string>
     <string name="cmf_watchface_unknown_name">Watchface %1$X</string>
+    <string name="cmf_agps_valid_until">Valid until %1$s</string>
+    <string name="cmf_agps_expired">Expired on %1$s</string>
     <string name="fwapp_install_device_not_supported">File cannot be installed, device not supported.</string>
     <string name="fwapp_install_device_not_ready">File cannot be installed, device not ready.</string>
     <string name="installhandler_firmware_name">%1$s: %2$s %3$s</string>

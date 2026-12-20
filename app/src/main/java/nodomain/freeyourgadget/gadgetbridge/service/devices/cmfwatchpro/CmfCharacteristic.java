@@ -31,6 +31,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -55,6 +56,8 @@ public class CmfCharacteristic {
     private final Handler handler;
 
     private byte[] sessionKey;
+    // Some watch messages (eg. the AGPS request) are encrypted with the auth key instead
+    private byte[] authKey;
 
     private int mtu = 247;
 
@@ -74,6 +77,21 @@ public class CmfCharacteristic {
 
     public void setSessionKey(final byte[] sessionKey) {
         this.sessionKey = sessionKey;
+    }
+
+    public void setAuthKey(final byte[] authKey) {
+        this.authKey = authKey;
+    }
+
+    private byte[] decrypt(final byte[] encryptedPayload) throws GeneralSecurityException {
+        try {
+            return CryptoUtils.decryptAES_CBC_Pad(encryptedPayload, sessionKey, AES_IV);
+        } catch (final GeneralSecurityException e) {
+            if (authKey == null || Arrays.equals(authKey, sessionKey)) {
+                throw e;
+            }
+            return CryptoUtils.decryptAES_CBC_Pad(encryptedPayload, authKey, AES_IV);
+        }
     }
 
     public void setMtu(final int mtu) {
@@ -236,7 +254,7 @@ public class CmfCharacteristic {
                     final byte[] encryptedPayload = new byte[payloadLength];
                     buf.get(encryptedPayload);
 
-                    final byte[] decryptedPayload = CryptoUtils.decryptAES_CBC_Pad(encryptedPayload, sessionKey, AES_IV);
+                    final byte[] decryptedPayload = decrypt(encryptedPayload);
                     payload = ArrayUtils.subarray(decryptedPayload, 0, decryptedPayload.length - 4);
                     final int expectedCrc = BLETypeConversions.toUint32(decryptedPayload, decryptedPayload.length - 4);
                     final CRC32 crc = new CRC32();

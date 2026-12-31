@@ -61,6 +61,18 @@ public class CmfWatchPro3Coordinator extends CmfWatchProCoordinator {
     }
 
     @Override
+    public boolean supportsWatchfaceSlots() {
+        // Assumed to match the Watch Pro 2, untested
+        return true;
+    }
+
+    @Override
+    public boolean supportsExtendedGoals() {
+        // Assumed to match the Watch Pro 2, untested
+        return true;
+    }
+
+    @Override
     public int getContactsSlotCount(final GBDevice device) {
         // FIXME: #5596 - Not working properly
         return 0;

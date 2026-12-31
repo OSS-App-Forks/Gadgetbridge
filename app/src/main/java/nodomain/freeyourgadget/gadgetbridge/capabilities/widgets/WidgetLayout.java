@@ -26,6 +26,8 @@ public enum WidgetLayout {
     TOP_2_BOT_1(R.string.widget_layout_top_2_bot_1, WidgetType.SMALL, WidgetType.SMALL, WidgetType.SMALL),
     TOP_2_BOT_2(R.string.widget_layout_top_2_bot_2, WidgetType.SMALL, WidgetType.SMALL, WidgetType.SMALL, WidgetType.SMALL),
     TWO_BY_TWO_SINGLE(R.string.widget_layout_single, WidgetType.LARGE),
+    TWO_WIDE(R.string.widget_layout_two_wide, WidgetType.WIDE, WidgetType.WIDE),
+    TOP_2_BOT_WIDE(R.string.widget_layout_top_2_bot_wide, WidgetType.SMALL, WidgetType.SMALL, WidgetType.WIDE),
 
     // Narrow screen layouts, 2x1
     ONE_BY_TWO_SINGLE(R.string.widget_layout_single, WidgetType.TALL),

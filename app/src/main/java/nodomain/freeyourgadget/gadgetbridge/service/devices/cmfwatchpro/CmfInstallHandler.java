@@ -22,6 +22,9 @@ import android.net.Uri;
 
 import androidx.annotation.NonNull;
 
+import java.text.DateFormat;
+import java.util.Date;
+
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.install.FwAppInstallerActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.install.InstallActivity;
@@ -87,6 +90,16 @@ public class CmfInstallHandler implements InstallHandler {
         }
 
         installItem.setDetails(helper.getDetails());
+        if (helper.isAgps() && helper.getAgpsValidUntil() != 0) {
+            final String validUntil = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                    .format(new Date(helper.getAgpsValidUntil()));
+            if (helper.isAgpsExpired()) {
+                installItem.setDetails(mContext.getString(R.string.cmf_agps_expired, validUntil));
+                installItem.setWarning(true);
+            } else {
+                installItem.setDetails(mContext.getString(R.string.cmf_agps_valid_until, validUntil));
+            }
+        }
 
         installActivity.setInfoText(mContext.getString(R.string.firmware_install_warning, "(unknown)"));
         installActivity.setInstallItem(installItem);

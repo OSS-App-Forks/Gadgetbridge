@@ -81,6 +81,7 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
     private final Map<Integer, String> pendingNotificationBodies = new ConcurrentHashMap<>();
     private final MusicSpec musicSpec = new MusicSpec();
     private final MusicStateSpec musicStateSpec = new MusicStateSpec();
+    private LifesenseDataSync dataSync;
 
     public LifesenseDeviceSupport() {
         super(LOG);
@@ -109,7 +110,22 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     @Override
+    public void dispose() {
+        synchronized (ConnectionMonitor) {
+            if (dataSync != null) {
+                dataSync.dispose();
+                dataSync = null;
+            }
+            super.dispose();
+        }
+    }
+
+    @Override
     protected TransactionBuilder initializeDevice(final TransactionBuilder builder) {
+        if (dataSync != null) {
+            dataSync.dispose();
+        }
+        dataSync = new LifesenseDataSync(getDevice(), getContext(), this::sendPacket);
         builder.setDeviceState(GBDevice.State.INITIALIZING);
         // The watch sends its login request on A501 as soon as indications get enabled.
         // The official app always resets both descriptors first, do the same.
@@ -216,6 +232,11 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
                 sendAck(packet);
                 handleRemoteControl(packet.getData());
                 return;
+        }
+
+        if (dataSync != null && dataSync.handlePacket(packet)) {
+            sendAck(packet);
+            return;
         }
 
         LOG.warn("Unhandled A5 packet {}", packet);
@@ -334,6 +355,8 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
         writePacket(builder, encodeTimeFormat());
         writePacket(builder, encodeDistanceUnit());
         writePacket(builder, encodeLanguage());
+        // Automatic SpO2 measurements are never recorded, so keep it off like the official app
+        writePacket(builder, encodeConfigItem(CONFIG_SPO2_MONITOR, (byte) 0));
         builder.queue();
     }
 
@@ -539,6 +562,17 @@ public class LifesenseDeviceSupport extends AbstractBTLESingleDeviceSupport {
                 return;
         }
         builder.queue();
+    }
+
+    @Override
+    public void onFetchRecordedData(final int dataTypes) {
+        // The battery characteristic can only be read, refresh it along with the data
+        final TransactionBuilder builder = createTransactionBuilder("read battery");
+        builder.read(UUID_CHARACTERISTIC_ANCS_TEXT_READ);
+        builder.queue();
+        if (dataSync != null) {
+            dataSync.start();
+        }
     }
 
     @Override

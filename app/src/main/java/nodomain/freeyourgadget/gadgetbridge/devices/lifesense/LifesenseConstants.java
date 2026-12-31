@@ -52,8 +52,12 @@ public final class LifesenseConstants {
     public static final byte AUTH_RESULT_OK = 0x01;
 
     public static final byte CMD_DEVICE_INFO = 0x50;
+    public static final byte CMD_DAY_STEP = 0x51;
     public static final byte CMD_PAIR_RANDOM_CODE = 0x7b;
     public static final byte CMD_PAIR_CONFIRM = (byte) 0xe3;
+    public static final byte CMD_CHARGE_RECORD = (byte) 0x87;
+    public static final byte CMD_UPLOAD_DONE = (byte) 0x8b;
+    public static final byte CMD_DATA_QUERY = (byte) 0xf0;
     public static final byte CMD_DISTANCE_UNIT = 0x78;
     public static final byte CMD_TIME_FORMAT = 0x79;
     public static final byte CMD_ALARMS = (byte) 0xa3;
@@ -71,6 +75,7 @@ public final class LifesenseConstants {
 
     // Items of CMD_CONFIG
     public static final byte CONFIG_TIME = 0x0b;
+    public static final byte CONFIG_SPO2_MONITOR = 0x20;
     public static final byte CONFIG_PHONE_POSITION = 0x32;
 
     // States of CMD_STATUS_CONTROL
@@ -90,6 +95,32 @@ public final class LifesenseConstants {
     public static final int REMOTE_VOLUME_UP = 8;
     public static final int REMOTE_VOLUME_DOWN = 9;
     public static final int REMOTE_FIND_PHONE_STOP = 10;
+
+    // Data sent by the watch after a CMD_DATA_QUERY, followed by CMD_UPLOAD_DONE
+    public static final byte CMD_HEART_RATE = 0x53;
+    public static final byte CMD_SLEEP_REPORT = (byte) 0x82;
+    public static final byte CMD_SPO2 = (byte) 0x83;
+    public static final byte CMD_RESTING_HEART_RATE = (byte) 0x85;
+    public static final byte CMD_STEP_RECORD_HISTORY = (byte) 0x86;
+    public static final byte CMD_STEP_RECORD = (byte) 0x88;
+    public static final byte CMD_HEART_RATE_RECORD = (byte) 0x89;
+
+    // Data types of CMD_DATA_QUERY
+    public static final byte QUERY_HEART_RATE = 0x01;
+    public static final byte QUERY_RESTING_HEART_RATE = 0x06;
+    public static final byte QUERY_STEP_RECORD_HISTORY = 0x07;
+    public static final byte QUERY_STEP_RECORD = 0x08;
+    public static final byte QUERY_HEART_RATE_RECORD = 0x09;
+    public static final byte QUERY_CHARGE_RECORD = 0x0a;
+    public static final byte QUERY_DAY_STEP = (byte) 0x82;
+    public static final byte QUERY_SPO2 = (byte) 0x84;
+    public static final byte QUERY_SLEEP_REPORT = (byte) 0x86;
+
+    // Sleep stages in CMD_SLEEP_REPORT
+    public static final int SLEEP_STAGE_AWAKE = 1;
+    public static final int SLEEP_STAGE_LIGHT = 2;
+    public static final int SLEEP_STAGE_DEEP = 3;
+    public static final int SLEEP_STAGE_REM = 4;
 
     public static final byte ACK_OK = 0x01;
 

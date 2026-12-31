@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import tasks.BuildGitChangelogTask
 import tasks.GitMetadataExtension
 import java.nio.file.Files
+import java.util.Properties
 
 plugins {
     id("gadgetbridge.git")
@@ -114,7 +115,24 @@ android {
     val nightlyKeyAlias = providers.systemProperty("nightly_key_alias")
     val nightlyKeyPassword = providers.systemProperty("nightly_key_password")
 
+    val disableLocalSigning = providers.gradleProperty("disableLocalSigning").isPresent
+    val localSigningProperties = Properties()
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { localSigningProperties.load(it) }
+    }
+    val localStoreFile = localSigningProperties.getProperty("signing.storeFile")?.let { rootProject.file(it) }
+    val hasLocalSigning = !disableLocalSigning && localStoreFile != null && localStoreFile.exists()
+
     signingConfigs {
+        if (hasLocalSigning) {
+            create("local") {
+                storeFile = localStoreFile
+                storePassword = localSigningProperties.getProperty("signing.storePassword")
+                keyAlias = localSigningProperties.getProperty("signing.keyAlias")
+                keyPassword = localSigningProperties.getProperty("signing.keyPassword")
+            }
+        }
         create("nightly") {
             if (nightlyStoreFile.isPresent) {
                 storeFile = file(nightlyStoreFile.get())
@@ -130,6 +148,8 @@ android {
         create("mainline") {
             isDefault = true
             dimension = "device_type"
+            applicationIdSuffix = ".stg"
+            versionNameSuffix = "-df"
         }
 
         create("banglejs") {
@@ -148,9 +168,18 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            if (hasLocalSigning) {
+                signingConfig = signingConfigs.getByName("local")
+            }
+        }
+
         getByName("release") {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasLocalSigning) {
+                signingConfig = signingConfigs.getByName("local")
+            }
         }
 
         val nightlySigning = if (nightlyStoreFile.isPresent)
@@ -227,6 +256,21 @@ androidComponents {
                     "${version}${flavorSuffixes}-${hash}"
                 }
                 output.versionName.set(finalVersionName)
+                output.outputFileName.set(
+                    variant.applicationId.zip(finalVersionName) { appId, versionName ->
+                        "${appId}_${versionName}.apk"
+                    }
+                )
+            }
+        } else if (variant.flavorName == "mainline") {
+            variant.outputs.forEach { output ->
+                output.versionCode.set(git.commitCount)
+                val finalVersionName = defaultConfigVersionName.map { version ->
+                    val flavorSuffixes = variant.productFlavors.joinToString("") { (_, flavorName) ->
+                        flavorVersionNameSuffixes.get()[flavorName] ?: ""
+                    }
+                    "${version}${flavorSuffixes}"
+                }
                 output.outputFileName.set(
                     variant.applicationId.zip(finalVersionName) { appId, versionName ->
                         "${appId}_${versionName}.apk"

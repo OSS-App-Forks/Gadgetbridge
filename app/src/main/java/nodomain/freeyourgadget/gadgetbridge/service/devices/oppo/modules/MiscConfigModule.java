@@ -81,6 +81,24 @@ public class MiscConfigModule extends AbstractModule {
         }
 
         final int zero = buf.get();
+        return decodeEntries(buf);
+    }
+
+    /**
+     * Decodes a {@link OppoCommand#MISC_CONFIG_NOTIFY}, which has no status byte.
+     */
+    @NonNull
+    public Map<MiscConfigType, Boolean> decodeNotify(@NonNull final byte[] payload) {
+        final ByteBuffer buf = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+        if (buf.remaining() < 1) {
+            LOG.warn("Unexpected misc config notify payload remaining {}, expected >=1", buf.remaining());
+            return new HashMap<>();
+        }
+        return decodeEntries(buf);
+    }
+
+    private Map<MiscConfigType, Boolean> decodeEntries(final ByteBuffer buf) {
+        final Map<MiscConfigType, Boolean> result = new HashMap<>();
         final int numTypes = buf.get() & 0xFF;
 
         for (int i = 0; i < numTypes; i++) {
@@ -95,7 +113,7 @@ public class MiscConfigModule extends AbstractModule {
 
             final MiscConfigType type = MiscConfigType.fromCode(typeCode);
             if (type == null) {
-                LOG.warn("Unknown misc config type code {}", typeCode);
+                LOG.debug("Unknown misc config type code {}", typeCode);
                 continue;
             }
 

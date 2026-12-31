@@ -69,6 +69,19 @@ abstract class AbstractBTLEDeviceSupport : AbstractBluetoothDeviceSupport(), Gat
     open fun getSendWriteRequestResponse(): Boolean = true
 
     /**
+     * Whether to clear Android's GATT cache of the device right after connecting, forcing a full
+     * service discovery. Some devices never answer the Database Hash read Android uses to validate
+     * the cached services of bonded devices, which stalls the connection until it times out.
+     */
+    open fun clearGattCacheOnConnect(): Boolean = false
+
+    /**
+     * Time in milliseconds the service discovery may take before the connection is dropped and
+     * attempted again, or 0 to wait for the regular timeouts.
+     */
+    open fun getServiceDiscoveryTimeout(): Long = 0L
+
+    /**
      * [BluetoothProfile.STATE_CONNECTED] is posted after the connection has been opened but
      * BEFORE encryption was established and Service Changed Indication processed.
      * Android will NOT notify the application when that is completed. GB has to wait before calling
